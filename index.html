@@ -4424,10 +4424,14 @@ const esc=(s)=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(
 // المخزّنة أو المعروضة في أي مكان تاني — الدالة دي بتتستخدم بس وقت المقارنة جوه البحث.
 const normalizeAr=(s)=>String(s||'')
   .toLowerCase()
+  .replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))) // أرقام عربية-هندية → إنجليزية
+  .replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))) // أرقام فارسية
   .replace(/[إأآا]/g,'ا')
   .replace(/ة/g,'ه')
   .replace(/[ىي]/g,'ي')
   .replace(/[\u064B-\u0652]/g,'') // إزالة علامات التشكيل
+  .replace(/[\u060C\u061B\u061F\u066A-\u066D\u06D4\u0640]/g,' ') // ترقيم عربي: ، ؛ ؟ ٪ ٫ ٬ ٭ ۔ ـ
+  .replace(/[^\u0600-\u06FFa-zA-Z0-9\s]/g,' ') // شيل علامات الترقيم والرموز
   .replace(/\s+/g,' ').trim();
 
 // بيرجع رقم المستند الجديد (فاتورة مبيعات/مشتريات) بشكل ميتكررش أبدًا حتى لو
@@ -4556,8 +4560,8 @@ function clientAgingBuckets(cid, asOf){
   if(Number(c.opening||0)>0) debits.push({date:c.openingDate||c.createdAt?.slice(0,10)||today(),amount:Number(c.opening)});
   invoices.filter(i=>i.clientId===cid).forEach(i=>debits.push({date:i.date,amount:i.total}));
   debits.sort((a,b)=>a.date.localeCompare(b.date));
-  let creditPool=payments.filter(p=>p.clientId===cid).reduce((s,p)=>s+p.amount,0)
-                +returns.filter(r=>r.clientId===cid).reduce((s,r)=>s+r.total,0);
+  let creditPool=payments.filter(p=>p.clientId===cid&&(!asOf||p.date<=asOf)).reduce((s,p)=>s+p.amount,0)
+                +returns.filter(r=>r.clientId===cid&&!r.cashRefund&&(!asOf||r.date<=asOf)).reduce((s,r)=>s+r.total,0); // مرتجع نقدي مسترد فورًا مش بيسدّد أي مستحق، والحركات بعد تاريخ التقرير مش بتتحسب
   const asOfDate=new Date(asOf||today());
   const buckets=[0,0,0,0,0,0,0]; // 0-30,31-60,61-90,91-120,121-150,151-180,>180
   debits.forEach(d=>{
@@ -6145,7 +6149,7 @@ const CASH_CLIENT_NAME='نقدي';
 
 // بيدوّر على عميل اسمه "نقدي" بالظبط ورجّع الـ id بتاعه، أو null لو لسه متكودش
 function _findCashClientId(){
-  const c=clients.find(x=>(x.name||'').trim()===CASH_CLIENT_NAME);
+  const c=clients.find(x=>normalizeAr(x.name)===normalizeAr(CASH_CLIENT_NAME)); // تطبيع عربي: "نقدى" أو مسافات زيادة تتلاقى برضه
   return c?c.id:null;
 }
 
@@ -7100,29 +7104,21 @@ function supplierSummaryData(from,to){
 // (تكلفة بمتوسط تكلفة الشراء المرجح لكل صنف عن طريق buildCogsMaps + نفس معاملة خصم السطر والخصم الإجمالي على الفاتورة)
 // عشان الرقم يفضل مطابق تمامًا لباقي أرقام البرنامج، مش حساب منفصل بيتحسب بطريقة تانية ممكن تختلف
 function dailyProfitSnapshot(day){
-  const {byLine}=buildCogsMaps();
-  let sales=0, cogs=0;
-  invoices.filter(i=>i.date===day).forEach(inv=>{
-    const overallFactor=1-((Number(inv.overallDiscount)||0)/100);
-    inv.lines.forEach(l=>{
-      if(!l.productId) return;
-      const afterLineDiscount=Number(l.price)*(1-(Number(l.discount)||0)/100);
-      sales+=Number(l.qty)*afterLineDiscount*overallFactor;
-      cogs+=byLine.get(l)||0;
-    });
-  });
-  returns.filter(r=>r.date===day).forEach(ret=>{
-    ret.lines.forEach(l=>{
-      if(!l.productId) return;
-      sales-=Number(l.qty)*Number(l.price);
-      cogs-=byLine.get(l)||0;
-    });
-  });
+  // بيقرأ من القيود نفسها (نفس محرك تقرير صافي الربح) عشان «إقفال اليوم» والتقرير يطلعوا نفس الرقم بالظبط.
+  // كده الخصم المسموح والخصم المكتسب وتسوية تكلفة مرتجع المشتريات كلهم داخلين تلقائيًا، ومفيش محركين مختلفين.
+  // حساب بإشارة (مدين − دائن) مش بالقيمة المطلقة، عشان يوم فيه مرتجعات أكتر من مبيعات مايتحسبش صفر
+  const _mv=acc=>{const m=accountPeriodMovement(acc,day,day);return m.totalDebit-m.totalCredit;};
+  const sales=-_mv('sales');
+  const cogs=_mv('cogs');
+  const directCost=_mv('directcost');
+  const opex=_mv('opex');
+  const discountAllowed=_mv('discountAllowed');
+  const discountEarned=-_mv('discountEarned');
   const grossProfit=sales-cogs;
-  const expensesToday=expenses.filter(e=>e.date===day).reduce((s,e)=>s+Number(e.amount),0);
-  const netProfit=grossProfit-expensesToday;
-  const hadActivity=invoices.some(i=>i.date===day)||returns.some(r=>r.date===day)||expenses.some(e=>e.date===day);
-  return {sales,cogs,grossProfit,expensesToday,netProfit,hadActivity};
+  const expensesToday=directCost+opex+discountAllowed; // نفس تجميع «إجمالي المصروفات» في تقرير صافي الربح
+  const netProfit=grossProfit-expensesToday+discountEarned;
+  const hadActivity=(Math.abs(sales)+Math.abs(cogs)+Math.abs(expensesToday)+Math.abs(discountEarned))>0.004||invoices.some(i=>i.date===day)||returns.some(r=>r.date===day)||expenses.some(e=>e.date===day);
+  return {sales,cogs,grossProfit,expensesToday,netProfit,discountEarned,hadActivity};
 }
 
 // زرار "إقفال اليوم" في الرئيسية — زرار عادي بسيط بس، بيفتح مودال منفصل خالص عن أي حاجة تانية
@@ -7130,7 +7126,7 @@ function dailyProfitSnapshot(day){
 // كل خطوة بتتحدد كـ"تمت" لما يكون فيها بيانات فعلية متسجلة (مش مجرد زيارة للشاشة)
 function _onboardingSteps(){
   return [
-    {done:stock.length>0, icon:'📦', title:'كوّد أصنافك', tab:'stock',
+    {done:stock.some(p=>Number(p.price)>0), icon:'📦', title:'كوّد أصنافك', tab:'stock',
      desc:'الرصيد الفعلي، تاريخ الصلاحية، سعر الشراء، وحدة التجزئة لو بتبيع تجزئة، والباركود لو موجود — وكل بيانات زيادة بتخلي تقاريرك أدق'},
     {done:suppliers.length>0, icon:'🏭', title:'كوّد الموردين', tab:'suppliers',
      desc:'كل مورد بيتعامل معاك بالآجل برصيده أول المدة، وكمان كوّد مورد اسمه "نقدي" للمشتريات الكاش'},
@@ -7183,7 +7179,8 @@ function openDayCloseModal(){
 function renderDayCloseModalContent(){
   const day=businessDate();
   const {sales,grossProfit,expensesToday,netProfit,hadActivity}=dailyProfitSnapshot(day);
-  const note=`<div class="modal-tiny" style="color:var(--tx-909497,#909497);line-height:1.6;margin-top:12px">💡 لو صنف اتباع من غير سعر شراء مسجّل، تكلفته بتتحسب صفر وده بيأثر على دقة الرقم — إلا لو ده طبيعي بالنسبالك (زي صنف خدمة مالهوش تكلفة شراء أصلاً).</div>`;
+  const note=`<div class="modal-tiny" style="color:var(--tx-909497,#909497);line-height:1.6;margin-top:12px">💡 لو صنف اتباع من غير سعر شراء مسجّل، تكلفته بتتحسب صفر وده بيأثر على دقة الرقم — إلا لو ده طبيعي بالنسبالك (زي صنف خدمة مالهوش تكلفة شراء أصلاً).</div>
+`;
   if(!hadActivity){
     document.getElementById('dayCloseModalContent').innerHTML=`
       <div class="dc-empty">لسه مفيش مبيعات أو مصروفات متسجلة النهارده.</div>
@@ -7193,7 +7190,7 @@ function renderDayCloseModalContent(){
   const netColor=netProfit>0?'var(--tx-1e8449,#1E8449)':(netProfit<0?'var(--tx-c0392b,#C0392B)':'var(--tx-5d6d7e,#5D6D7E)');
   const row=(label,val)=>`<div class="dc-row"><div>${label}</div><div class="dc-val">${val<0?'-':''}${fmt(Math.abs(val))} ج</div></div>`;
   document.getElementById('dayCloseModalContent').innerHTML=`
-    ${row('إجمالي مبيعات اليوم',sales)}
+    ${row('صافي مبيعات اليوم',sales)}
     ${row('إجمالي الربح',grossProfit)}
     ${row('مصاريف اليوم',expensesToday)}
     <div class="dc-row dc-net" style="color:${netColor}">
@@ -7248,7 +7245,7 @@ function renderHome(){
 
   const kpiGrid=`
     <div class="kpi-grid">
-      ${kpi('blue','🧾','مبيعات اليوم',salesToday,`الشهر: ${fmt(salesMonth)} ج`,goInvoicesToday)}
+      ${kpi('blue','🧾','إجمالي مبيعات اليوم',salesToday,`الشهر (إجمالي قبل المرتجعات): ${fmt(salesMonth)} ج`,goInvoicesToday)}
       ${kpi('green','💰','تحصيل اليوم',collToday,`الشهر: ${fmt(collMonth)} ج`,goPaymentsToday)}
       ${kpi('orange','📥','مشتريات اليوم',purchToday,`الشهر: ${fmt(purchMonth)} ج`,goPurchasesToday)}
       ${kpi('teal','📦','قيمة المخزون',stockValue,stockZeroCost?'⚠️ فيه أصناف من غير تكلفة':(stockHasGap?'⚠️ فيه أصناف محتاجة مراجعة':''),goReportsStock)}
@@ -8074,7 +8071,7 @@ async function printClientStatement(cid, from='', to=''){
 
 function renderClientDetail(){
   const data=getClientStatementData(clientDetailId, clientStmtFromDate, clientStmtToDate);
-  if(!data){clientDetailId=null;renderClients();return;}
+  if(!data){showToast('العميل ده مش موجود — يمكن اتحذف');clientDetailId=null;renderClients();return;}
   const {c,rows,carryForward,totalInv,totalPaid,totalRet,closingBalance,showCarry}=data;
   const bal=closingBalance;
   const balLbl=bal>0?'مستحق عليه':bal<0?'له رصيد':'الحساب صافي';
@@ -8493,7 +8490,7 @@ function renderInvoices(){
     </div>
     ${filtered.length===0?'<div class="empty">لا توجد فواتير</div>':`<div class="card tbl-wrap"><table><thead><tr><th>#</th><th>العميل</th><th>التاريخ</th><th>الإجمالي</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     <div style="background:var(--bg-ebf5fb,#EBF5FB);border-radius:8px;padding:10px 14px;margin-top:8px;display:flex;justify-content:space-between;align-items:center;font-weight:bold;color:var(--tx-1a5276,#1A5276)">
-      <span>الإجمالي (${filtered.length} فاتورة)</span><span>${fmt(invPeriodTotal)} ج</span>
+      <span>إجمالي الفواتير (${filtered.length} فاتورة) — قبل المرتجعات</span><span>${fmt(invPeriodTotal)} ج</span>
     </div>`}`;
 }
 
@@ -9047,10 +9044,10 @@ async function printInvoicesSummaryPdf(from,to){
       <div><strong>عدد الفواتير:</strong> ${filtered.length}</div>
     </div>
     <div class="doc-summary">
-      <div class="doc-sum-box"><div class="n">${fmt(total)}</div><div class="l">إجمالي المبيعات</div></div>
+      <div class="doc-sum-box"><div class="n">${fmt(total)}</div><div class="l">إجمالي المبيعات (قبل المرتجعات)</div></div>
     </div>
     ${filtered.length===0?'<div style="text-align:center;color:#717D7E;padding:20px 0">لا توجد فواتير في الفترة المحددة</div>':`<table><thead><tr><th>#</th><th>العميل</th><th>التاريخ</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>`}
-    <div class="doc-total">إجمالي المبيعات: ${fmt(total)} جنيه</div>`;
+    <div class="doc-total">إجمالي المبيعات (قبل المرتجعات): ${fmt(total)} جنيه</div>`;
   const suffix=(from||to)?`-${from||'البداية'}-إلى-${to||today()}`:`-${today()}`;
   await sendDocument('تقرير المبيعات', body, `تقرير-المبيعات${suffix}.pdf`);
 }
@@ -11805,6 +11802,10 @@ let treasuryDate='';
 // بتجمع "وارد" و"صادر" ليوم معين بس (افتراضيًا النهاردة) — ورصيد أول اليوم ده بيتحسب تلقائي = رصيد أول الخزنة + كل حركات الأيام اللي فاتت
 function treasuryData(day){
   day=day||today();
+  // محل الموبيلات: نفس المبالغ اللي القيود سجلتها نقدية على الخزنة — تحصيل (عمولة + خصم)، بيع/مرتجع (الخصم بس،
+  // لأن العمولة هناك بتروح كمية في المخزون). مفيش أي تغيير في الترحيل: الخزنة بس بقت تقرا اللي اترحّل فعلاً.
+  const _mobCashPay=p=>p?((Number(p.mobCommission)||0)+(Number(p.mobDiscount)||0)):0;
+  const _mobCashDoc=o=>o?(Number(o.mobDiscount)||0):0;
   const incoming=payments.filter(p=>p.date===day&&viaIsCashBox(p)).map(p=>{
     const c=clients.find(c=>c.id===p.clientId);
     return {date:p.date,label:c?.name||'عميل',note:(p.note||'')+(p.discount?` (خصم ${fmt(p.discount)})`:''),amount:p.amount-(Number(p.discount)||0)};
@@ -11825,6 +11826,10 @@ function treasuryData(day){
   // سحب من الخزنة الفرعية للرئيسية = وارد للرئيسية (تحويل داخلي)
   const inSubWd=subCashTx.filter(t=>t.kind==='withdraw'&&t.date===day).map(t=>({date:t.date,label:'سحب من '+subCashName(),note:t.note||'تحويل',amount:Number(t.amount)||0}));
   incoming.push(...inSubWd);
+  const inMobPay=payments.filter(p=>p.date===day&&_mobCashPay(p)>0).map(p=>({date:p.date,label:clients.find(c=>c.id===p.clientId)?.name||'عميل',note:'عمولة/خصم محل الموبيلات - تحصيل',amount:_mobCashPay(p)}));
+  const inMobInv=invoices.filter(i=>i.date===day&&_mobCashDoc(i)>0).map(i=>({date:i.date,label:clients.find(c=>c.id===i.clientId)?.name||'عميل',note:`خصم محل الموبيلات - فاتورة #${docNo(i)}`,amount:_mobCashDoc(i)}));
+  const inMobRet=returns.filter(r=>r.date===day&&_mobCashDoc(r)>0).map(r=>({date:r.date,label:clients.find(c=>c.id===r.clientId)?.name||'عميل',note:`خصم محل الموبيلات - مردود #${docNo(r)}`,amount:_mobCashDoc(r)}));
+  incoming.push(...inMobPay,...inMobInv,...inMobRet);
   incoming.sort((a,b)=>a.date.localeCompare(b.date));
   const outSup=supplierPayments.filter(p=>p.date===day&&viaIsCashBox(p)).map(p=>{
     const s=suppliers.find(s=>s.id===p.supplierId);
@@ -11857,8 +11862,9 @@ function treasuryData(day){
   const priorInWalletWd=walletTransactions.filter(t=>t.kind==='withdraw'&&t.date<day).reduce((s,t)=>s+Number(t.amount),0);
   const priorOutWalletDep=walletTransactions.filter(t=>t.kind==='deposit'&&t.date<day).reduce((s,t)=>s+Number(t.amount),0);
   const priorInSubWd=subCashTx.filter(t=>t.kind==='withdraw'&&t.date<day).reduce((s,t)=>s+(Number(t.amount)||0),0);
+  const priorInMob=payments.filter(p=>p.date<day).reduce((s,p)=>s+_mobCashPay(p),0)+invoices.filter(i=>i.date<day).reduce((s,i)=>s+_mobCashDoc(i),0)+returns.filter(r=>r.date<day).reduce((s,r)=>s+_mobCashDoc(r),0);
   const priorOutSubDep=subCashTx.filter(t=>t.kind==='deposit'&&t.date<day).reduce((s,t)=>s+(Number(t.amount)||0),0);
-  const dayOpening=treasuryOpening+priorIn+priorInChecks+priorInPurRetRefunds+priorInBankWd+priorInWalletWd+priorInSubWd-priorOutSup-priorOutExp-priorOutChecks-priorOutRetRefunds-priorOutBankDep-priorOutWalletDep-priorOutSubDep;
+  const dayOpening=treasuryOpening+priorIn+priorInChecks+priorInPurRetRefunds+priorInBankWd+priorInWalletWd+priorInSubWd+priorInMob-priorOutSup-priorOutExp-priorOutChecks-priorOutRetRefunds-priorOutBankDep-priorOutWalletDep-priorOutSubDep;
 
   const totalIn=incoming.reduce((s,x)=>s+x.amount,0);
   const totalOut=outgoing.reduce((s,x)=>s+x.amount,0);
@@ -13586,7 +13592,7 @@ function renderCashFlowHtml(fromVal,toVal){
 // المرتجعات في نفس الفترة بتتخصم تلقائيًا من نفس الصنف. صنف اتباع بكميات موجبة وبعدين اترجع بالكامل في نفس الفترة مش هيظهر في القائمة.
 function renderItemProfitabilityHtml(fromVal,toVal){
   const inRange=(date)=>date>=fromVal&&date<=toVal;
-  const {byLine}=buildCogsMaps(); // نفس مصدر التكلفة المستخدم في القيود بالظبط، عشان التقرير يفضل مطابق للمحاسبة الفعلية ومايتغيرش لوحده كل ما تشتري بضاعة جديدة
+  const {byLine, byPurReturn}=buildCogsMaps(); // نفس مصدر التكلفة المستخدم في القيود بالظبط، عشان التقرير يفضل مطابق للمحاسبة الفعلية ومايتغيرش لوحده كل ما تشتري بضاعة جديدة
   const map={};
   const ensure=(pid)=>{
     if(!map[pid]){
@@ -13619,16 +13625,40 @@ function renderItemProfitabilityHtml(fromVal,toVal){
       e.cost-=byLine.get(l)||0;
     });
   });
-  let rows=Object.values(map).filter(r=>Math.abs(r.qty)>0.001||Math.abs(r.revenue)>0.001||r.bonusOnly);
+  // تسوية تكلفة مردود المشتريات (نفس قيد purReturnCogsAdj بالظبط): الفرق بين متوسط التكلفة الحقيقي للصنف وقت
+  // المردود والسعر اللي المخزن اتقفل بيه. القيد بيحمّل الفرق على "تكلفة البضاعة المباعة" على مستوى الشركة،
+  // فهنا بنوزّعه على الصنف اللي اترد نفسه — بنفس شرط القيد (فرق المستند >= 0.01) — عشان تكلفة كل صنف تبقى هي
+  // اللي في القيود فعلًا، وإجمالي التكلفة هنا يطابق قائمة الدخل من غير سطر تسوية منفصل.
+  purchaseReturns.filter(r=>inRange(r.date)).forEach(ret=>{
+    const docTotal=Number(ret.total)||0, avgTotal=byPurReturn.get(ret.id)||0;
+    const diff=avgTotal-docTotal;
+    if(Math.abs(diff)<0.01) return;
+    const plines=(ret.lines||[]).filter(l=>l.productId);
+    if(!plines.length) return;
+    const shares=plines.map(l=>({pid:l.productId, amt:(byLine.get(l)||0)-((Number(l.qty)||0)*(Number(l.price)||0))}));
+    const sum=shares.reduce((s,x)=>s+x.amt,0);
+    if(Math.abs(sum-diff)>0.005){
+      // فرق تقريب بين مجموع السطور وفرق المستند: بيتحمّل على أكبر سطر عشان التوزيع يساوي القيد بالقرش
+      let big=0; shares.forEach((x,i)=>{ if(Math.abs(x.amt)>Math.abs(shares[big].amt)) big=i; });
+      shares[big].amt+=diff-sum;
+    }
+    shares.forEach(x=>{ const e=ensure(x.pid); e.cost+=x.amt; e.pretAdj=(e.pretAdj||0)+x.amt; });
+  });
+  let rows=Object.values(map).filter(r=>Math.abs(r.qty)>0.001||Math.abs(r.revenue)>0.001||r.bonusOnly||Math.abs(r.pretAdj||0)>0.005);
   if(rows.length===0) return '<div class="empty">لسه مفيش أصناف اتباعت في الفترة دي</div>';
   rows.forEach(r=>{ r.profit=r.revenue-r.cost; r.margin=r.revenue?(r.profit/r.revenue*100):0; });
   rows.sort((a,b)=> itemProfitSort==='qty' ? (b.qty-a.qty) : (b.profit-a.profit));
   const totalRevenue=rows.reduce((s,r)=>s+r.revenue,0);
-  const totalCost=rows.reduce((s,r)=>s+r.cost,0);
+  let totalCost=rows.reduce((s,r)=>s+r.cost,0);
+  // حماية أخيرة: أي فرق تاني بين تكلفة حركة الأصناف وتكلفة البضاعة في القيود (مش ناتج عن مردود مشتريات)
+  // بيتحمّل كسطر تسوية صريح بدل ما الرقمين يفضلوا مختلفين — في الحالة الطبيعية السطر ده مابيظهرش خالص
+  const _jCogs=accountPeriodMovement('cogs',fromVal,toVal).debit;
+  const _cogsGap=_jCogs-totalCost;
+  if(Math.abs(_cogsGap)>=0.01) totalCost=totalCost+_cogsGap;
   const totalProfit=totalRevenue-totalCost;
   const sortBtn=(key,label)=>`<button class="btn-sm" style="background:${itemProfitSort===key?'var(--bg-1a5276,#1A5276)':'var(--bg-d5d8dc,#D5D8DC)'};color:${itemProfitSort===key?'#fff':'var(--tx-333,#333)'}" onclick="itemProfitSort='${key}';renderReports()">${label}</button>`;
   const rowsHtml=rows.map(r=>`<tr>
-      <td>${esc(r.name)}${r.bonusQty>0.001?`<div style="font-size:10px;color:var(--tx-aab7b8,#AAB7B8)">+${fmtQty(r.bonusQty)} بونص</div>`:''}</td>
+      <td>${esc(r.name)}${r.bonusQty>0.001?`<div style="font-size:10px;color:var(--tx-aab7b8,#AAB7B8)">+${fmtQty(r.bonusQty)} بونص</div>`:''}${Math.abs(r.qty)<0.001&&Math.abs(r.pretAdj||0)>0.005?`<div style="font-size:10px;color:var(--tx-aab7b8,#AAB7B8)">تسوية تكلفة مردود مشتريات (مفيش مبيعات في الفترة)</div>`:''}</td>
       <td style="text-align:center;white-space:nowrap">${esc(r.unit)||'—'}</td>
       <td style="text-align:center;white-space:nowrap">${fmtQty(r.qty)}</td>
       <td style="text-align:center">${fmt(r.revenue)}</td>
@@ -13643,9 +13673,12 @@ function renderItemProfitabilityHtml(fromVal,toVal){
       ${sortBtn('qty','الأعلى كمية')}
     </div>
     <div class="tbl-wrap"><table>
-      <thead><tr><th>الصنف</th><th>الوحدة</th><th>الكمية المباعة</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th><th>الهامش</th></tr></thead>
+      <thead><tr><th>الصنف</th><th>الوحدة</th><th>الكمية المباعة</th><th>صافي المبيعات</th><th>التكلفة</th><th>الربح</th><th>الهامش</th></tr></thead>
       <tbody>${rowsHtml}</tbody>
-      <tfoot><tr style="font-weight:bold;background:var(--bg-f2f3f4,#F2F3F4)">
+      <tfoot>${Math.abs(_cogsGap)>=0.01?`<tr style="font-style:italic;color:var(--tx-717d7e,#717D7E)">
+        <td colspan="4">تسوية أخرى من القيود (فروق مش موزّعة على صنف)</td>
+        <td style="text-align:center">${fmt(_cogsGap)}</td><td></td><td></td>
+      </tr>`:''}<tr style="font-weight:bold;background:var(--bg-f2f3f4,#F2F3F4)">
         <td>الإجمالي (${rows.length} صنف)</td><td></td><td></td>
         <td style="text-align:center">${fmt(totalRevenue)}</td>
         <td style="text-align:center">${fmt(totalCost)}</td>
@@ -13653,7 +13686,7 @@ function renderItemProfitabilityHtml(fromVal,toVal){
         <td style="text-align:center;color:${totalProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'}">${totalRevenue?(totalProfit/totalRevenue*100).toFixed(1):'0.0'}%</td>
       </tr></tfoot>
     </table></div>
-    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:6px">💡 التكلفة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف (شامل تكلفة أي وحدات بونص اتديت مجانًا مع البيع)، والكمية بالوحدة الأساسية للصنف حتى لو جزء من البيع كان بالتجزئة. المرتجعات في نفس الفترة بتتخصم تلقائيًا من نفس الصنف.</div>`;
+    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:6px">💡 التكلفة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف (شامل تكلفة أي وحدات بونص اتديت مجانًا مع البيع)، والكمية بالوحدة الأساسية للصنف حتى لو جزء من البيع كان بالتجزئة. المرتجعات في نفس الفترة بتتخصم تلقائيًا من نفس الصنف. ولو رجّعت صنف لمورد بسعر مختلف عن متوسط تكلفته، فرق التكلفة بيتحمّل على الصنف نفسه هنا عشان إجمالي التكلفة يطابق قائمة الدخل بالظبط.</div>`;
 }
 
 // تقرير ربحية العملاء: نفس منهجية "ربحية الأصناف" بالظبط بس مجمّعة حسب العميل بدل الصنف —
@@ -13775,7 +13808,7 @@ function renderClientProfitabilityHtml(fromVal,toVal){
       ${sortBtn('revenue','الأعلى مبيعات')}
     </div>
     <div class="tbl-wrap"><table>
-      <thead><tr><th>العميل</th><th>عدد الفواتير</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th><th>الهامش</th></tr></thead>
+      <thead><tr><th>العميل</th><th>عدد الفواتير</th><th>صافي المبيعات</th><th>التكلفة</th><th>الربح</th><th>الهامش</th></tr></thead>
       <tbody>${rowsHtml}</tbody>
       <tfoot><tr style="font-weight:bold;background:var(--bg-f2f3f4,#F2F3F4)">
         <td>الإجمالي (${rows.length} عميل)</td><td style="text-align:center">${totalInv}</td>
@@ -13883,7 +13916,7 @@ function renderIncomeStatementHtml(fromVal,toVal){
     ${(discountEarned-mobProfitMovement(fromVal,toVal))>0.004?row('(+) خصم مكتسب (موردين)', discountEarned-mobProfitMovement(fromVal,toVal)):''}
     ${mobProfitMovement(fromVal,toVal)>0?row('(+) عمولات وخصومات (محل الموبيلات)', mobProfitMovement(fromVal,toVal)):''}
     ${row('= صافي الربح', netProfit, {bold:true, border:true, color:netProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
-    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 تكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف. لو صنف اتباع من غير ما يكون له سعر شراء مسجّل (رصيد افتتاحي أو فاتورة شراء)، تكلفته بتحسب صفر مؤقتًا لحد ما تتسجّل تكلفته — وقتها الأرقام بتتظبط تلقائيًا من غير أي تعديل يدوي.</div>`;
+    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 إيرادات المبيعات = إجمالي الفواتير قبل خصم المرتجعات، وصافي المبيعات بعد خصم المرتجعات. تكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف. لو صنف اتباع من غير ما يكون له سعر شراء مسجّل (رصيد افتتاحي أو فاتورة شراء)، تكلفته بتحسب صفر مؤقتًا لحد ما تتسجّل تكلفته — وقتها الأرقام بتتظبط تلقائيًا من غير أي تعديل يدوي.</div>`;
 }
 
 // تقرير صافي الربح بالإجماليات — نسخة مبسّطة من قائمة الدخل بنفس أرقامها بالظبط:
@@ -13916,13 +13949,13 @@ function renderNetProfitReportHtml(fromVal,toVal){
     ${(discountEarned-mobProfitMovement(fromVal,toVal))>0.004?row('(+) خصم مكتسب (موردين)', discountEarned-mobProfitMovement(fromVal,toVal)):''}
     ${mobProfitMovement(fromVal,toVal)>0?row('(+) عمولات وخصومات (محل الموبيلات)', mobProfitMovement(fromVal,toVal)):''}
     ${row('= صافي الربح', netProfit, {bold:true, border:true, color:netProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
-    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 إجمالي المصروفات بيشمل المصاريف التشغيلية والتكلفة المباشرة والخصم المسموح به للعملاء. صافي المبيعات بعد خصم المرتجعات، وتكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف.</div>`;
+    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 إجمالي المصروفات بيشمل المصاريف التشغيلية والتكلفة المباشرة والخصم المسموح به للعملاء. إيرادات المبيعات = إجمالي الفواتير قبل خصم المرتجعات، وصافي المبيعات بعد خصم المرتجعات، وتكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف.</div>`;
 }
 
 function renderBalanceSheetHtml(toVal){
   if(chartOfAccounts.length===0) return '<div class="empty">لسه مفيش بيانات محاسبية مسجّلة</div>';
-  const cash=accountBalance('cash',toVal).debit;
-  const bank=accountBalance('bank',toVal).debit;
+  const _csB=accountBalance('cash',toVal); const cash=_csB.debit-_csB.credit; // صافي مش مدين بس — عشان الخزنة السالبة تظهر بالسالب مش صفر
+  const _bkB=accountBalance('bank',toVal); const bank=_bkB.debit-_bkB.credit; // نفس المنطق للبنك
   const _wlB=accountBalance('wallet',toVal); const wallet=_wlB.debit-_wlB.credit; // فودافون كاش (بيظهر في الميزانية بس لو فيه رصيد، عشان باقي العملاء يفضل شكل ميزانيتهم زي ما هو)
   const ar=accountBalance('ar',toVal).debit;
   const notesReceivable=accountBalance('notesReceivable',toVal).debit;
@@ -13989,7 +14022,7 @@ function renderAgingReportBlock(){
   const open=reportsOpenSection==='aging';
   const header=accordionHeader('aging','📅','تقرير أعمار الديون');
   if(!open) return `<div class="card" id="repsec_aging" style="margin-top:14px">${header}</div>`;
-  const rows=agingReportRows(today());
+  const rows=agingReportRows(businessDate());
   const headers=['اسم العميل','0-30','31-60','61-90','91-120','121-150','151-180','أكثر من 180','رصيد مدين'];
   const bodyRows=rows.map(r=>`<tr>
       <td style="white-space:nowrap;font-weight:bold">${esc(r.client.name)}</td>
@@ -14019,7 +14052,7 @@ function renderAgingReportBlock(){
   </div>`;
 }
 async function printAgingReportPdf(){
-  const rows=agingReportRows(today());
+  const rows=agingReportRows(businessDate());
   const headers=['اسم العميل','0-30','31-60','61-90','91-120','121-150','151-180','أكثر من 180','رصيد مدين'];
   const bodyRows=rows.map(r=>`<tr>
       <td>${esc(r.client.name)}</td>
