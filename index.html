@@ -13314,6 +13314,17 @@ let reportsOpenSection=null;
 // بوابة "التقارير المتقدمة": مقفولة افتراضيًا ومش متسجلة في أي تخزين، فبترجع مقفولة تلقائيًا في كل فتح جديد
 // للبرنامج — المفروض تفضل بعيدة عن عين أي حد عادي، ولو حد (صاحب المحل أو المحاسب) عايز يشوفها يدوس على زرار الإظهار
 let advReportsUnlocked=false;
+// فتح التقارير المتقدمة بالنقر ٧ مرات على عنوان "📊 التقارير" (من غير أي شرط توقيت)
+let _advTapCount=0;
+function _advTitleTap(){
+  if(advReportsUnlocked) return;
+  _advTapCount++;
+  if(_advTapCount>=7){
+    _advTapCount=0;
+    toggleAdvReportsUnlocked();
+    try{ showToast('تم فتح التقارير المتقدمة'); }catch(e){}
+  }
+}
 function toggleAdvReportsUnlocked(){
   advReportsUnlocked=!advReportsUnlocked;
   if(!advReportsUnlocked && ['trial','income','balance','ledger','cashflow'].includes(reportsOpenSection)) reportsOpenSection=null;
@@ -13361,7 +13372,7 @@ function renderReports(){
 
   document.getElementById('tab-reports').innerHTML=`
     <div style="padding:14px">
-      <div class="page-title" style="margin-bottom:14px">📊 التقارير</div>
+      <div class="page-title" style="margin-bottom:14px;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent" onclick="_advTitleTap()">📊 التقارير</div>
       <div class="card" style="margin-bottom:14px">
         <div style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:10px;font-size:13px">📅 فترة التقرير</div>
         <div class="form-row date-row">
@@ -13395,6 +13406,7 @@ function renderFinancialStatementsBlock(fromVal,toVal){
   <div class="card" id="repsec_netProfit" style="margin-top:14px">
     ${accordionHeader('netProfit','💰','صافي الربح (إجماليات)')}
     ${openNet?`<div class="card-body">
+      ${repPdfBtn('netProfit')}
       <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-bottom:10px">💡 حسب فلتر "فترة التقرير" فوق</div>
       ${renderNetProfitReportHtml(fromVal,toVal)}
     </div>`:''}
@@ -13402,6 +13414,7 @@ function renderFinancialStatementsBlock(fromVal,toVal){
   <div class="card" id="repsec_itemProfit" style="margin-top:14px">
     ${accordionHeader('itemProfit','🏆','ربحية الأصناف')}
     ${openItem?`<div class="card-body">
+      ${repPdfBtn('itemProfit')}
       <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-bottom:10px">💡 حسب فلتر "فترة التقرير" فوق</div>
       ${renderItemProfitabilityHtml(fromVal,toVal)}
     </div>`:''}
@@ -13409,6 +13422,7 @@ function renderFinancialStatementsBlock(fromVal,toVal){
   <div class="card" id="repsec_clientProfit" style="margin-top:14px">
     ${accordionHeader('clientProfit','👤','ربحية العملاء')}
     ${openClient?`<div class="card-body">
+      ${repPdfBtn('clientProfit')}
       <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-bottom:10px">💡 حسب فلتر "فترة التقرير" فوق</div>
       ${renderClientProfitabilityHtml(fromVal,toVal)}
     </div>`:''}
@@ -13857,14 +13871,8 @@ function renderBalanceSheetHtml(toVal){
 // ميزانية عمومية/دفتر أستاذ/تدفقات نقدية)، بس متجمعين في الآخر تحت عنوان خاص ولون هيدر مختلف (بنفسجي)
 // عشان يتفرقوا بصريًا عن باقي تقارير النشاط اللي فوقهم. نفس نظام الأكورديون بالظبط (toggleReportSection).
 function renderAdvancedReportsBlock(fromVal,toVal){
-  if(!advReportsUnlocked){
-    return `
-    <div class="card" id="advReportsGate" style="margin-top:14px;text-align:center;padding:16px 14px">
-      <div style="font-size:13px;color:var(--tx-7d3c98,#7D3C98);font-weight:bold;margin-bottom:4px">📊 تقارير محاسبية متقدمة</div>
-      <div style="font-size:11px;color:var(--tx-909497,#909497);margin-bottom:12px">ميزان المراجعة، قائمة الدخل، الميزانية العمومية، دفتر الأستاذ، التدفقات النقدية — للمحاسب أو لو حابب تراجع حساباتك بالتفصيل</div>
-      <button class="btn-sm purple" onclick="toggleAdvReportsUnlocked()">👁️ إظهار التقارير المتقدمة</button>
-    </div>`;
-  }
+  // مقفولة وسرية: مفيش أي أثر ليها على الشاشة — بتتفتح بالنقر المتكرر على عنوان "التقارير" (_advTitleTap)
+  if(!advReportsUnlocked) return '';
   const items=[
     {id:'trial',icon:'⚖️',title:'ميزان المراجعة',render:()=>renderTrialBalanceHtml(toVal)},
     {id:'income',icon:'📈',title:'قائمة الدخل',render:()=>renderIncomeStatementHtml(fromVal,toVal)},
@@ -13875,7 +13883,7 @@ function renderAdvancedReportsBlock(fromVal,toVal){
   const cards=items.map(it=>`
   <div class="card" id="repsec_${it.id}" style="margin-top:14px">
     ${accordionHeader(it.id,it.icon,it.title,'purple')}
-    ${reportsOpenSection===it.id?`<div class="card-body">${it.render()}</div>`:''}
+    ${reportsOpenSection===it.id?`<div class="card-body">${repPdfBtn(it.id)}${it.render()}</div>`:''}
   </div>`).join('');
   return `
   <div id="advReportsGate" class="page-title" style="margin:22px 0 4px;font-size:14px;color:var(--tx-7d3c98,#7D3C98);display:flex;justify-content:space-between;align-items:center;gap:8px">
@@ -13936,6 +13944,65 @@ async function printAgingReportPdf(){
         <tr style="font-weight:bold"><td>الإجمالي</td>${totals.map(t=>`<td>${t>0?fmt(t):'—'}</td>`).join('')}<td>${fmt(grandTotal)}</td></tr>
       </tbody></table>`;
   await sendDocument('تقرير أعمار الديون', body, `تقرير-أعمار-الديون-${today()}.pdf`);
+}
+
+// ===== PDF + طباعة لباقي أقسام التقارير (ربحية الأصناف/العملاء، صافي الربح، والتقارير المتقدمة) =====
+// نفس ميكانيزم باقي التقارير بالظبط: sendDocument → معاينة → إرسال PDF / طباعة.
+// الـPDF بيتبني من نفس HTML اللي بيتعرض على الشاشة (من نفس دوال الريندر الأصلية من غير أي تعديل فيها)،
+// فالأرقام في الملف مطابقة للشاشة 100% ومفيش حساب مكرر ممكن يختلف بمرور الوقت.
+const REPORT_PDF_DEFS={
+  netProfit:   {title:'صافي الربح (إجماليات)', file:'صافي-الربح',          kind:'range', html:(f,t)=>renderNetProfitReportHtml(f,t)},
+  itemProfit:  {title:'ربحية الأصناف',         file:'ربحية-الأصناف',       kind:'range', html:(f,t)=>renderItemProfitabilityHtml(f,t)},
+  clientProfit:{title:'ربحية العملاء',         file:'ربحية-العملاء',       kind:'range', html:(f,t)=>renderClientProfitabilityHtml(f,t)},
+  trial:       {title:'ميزان المراجعة',        file:'ميزان-المراجعة',      kind:'asof',  html:(f,t)=>renderTrialBalanceHtml(t)},
+  income:      {title:'قائمة الدخل',           file:'قائمة-الدخل',         kind:'range', html:(f,t)=>renderIncomeStatementHtml(f,t)},
+  balance:     {title:'الميزانية العمومية',    file:'الميزانية-العمومية',  kind:'asof',  html:(f,t)=>renderBalanceSheetHtml(t)},
+  ledger:      {title:'دفتر الأستاذ العام',    file:'دفتر-الأستاذ',        kind:'range', html:(f,t)=>renderGeneralLedgerHtml(f,t)},
+  cashflow:    {title:'التدفقات النقدية',      file:'التدفقات-النقدية',    kind:'range', html:(f,t)=>renderCashFlowHtml(f,t)}
+};
+function repPdfBtn(id){
+  return `<div class="btn-row" style="margin-bottom:10px"><button class="btn-sm purple" onclick="this.disabled=true;const t=this.innerHTML;this.innerHTML='⏳';repSectionPdf('${id}').finally(()=>{this.disabled=false;this.innerHTML=t;})">📤 إرسال PDF</button></div>`;
+}
+// يحوّل HTML الشاشة لنسخة مناسبة للمستند: يشيل الأزرار/الفلاتر/القوائم، ويحوّل ألوان var(--x,#hex) لـ hex ثابت
+// (الـPDF بيترسم من SVG منفصل مبيقراش متغيرات الثيم)
+function _repPdfCleanHtml(html){
+  let s=String(html||'').replace(/var\(\s*--[\w-]+\s*,\s*(#[0-9A-Fa-f]{3,8})\s*\)/g,'$1');
+  const doc=new DOMParser().parseFromString('<div id="_r">'+s+'</div>','text/html');
+  const root=doc.getElementById('_r');
+  root.querySelectorAll('button,select,input,label,.btn-row,.form-group').forEach(el=>el.remove());
+  s=root.innerHTML;
+  // نصوص التلميحات الفاتحة جدًا (#AAB7B8) تتقري صعب على الورق
+  s=s.replace(/color:\s*#AAB7B8/gi,'color:#717D7E');
+  return s;
+}
+async function repSectionPdf(id){
+  const def=REPORT_PDF_DEFS[id];
+  if(!def) return;
+  const now=new Date();
+  const defFrom=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-01';
+  const from=document.getElementById('rep_from')?.value||defFrom;
+  const to=document.getElementById('rep_to')?.value||today();
+  let raw='';
+  try{ raw=def.html(from,to); }catch(err){ console.error(err); showToast('تعذر تجهيز التقرير'); return; }
+  if(!raw || /class="empty"/.test(raw)){ showToast('مفيش بيانات في التقرير ده تتطبع'); return; }
+  const inner=_repPdfCleanHtml(raw);
+  let extra='';
+  if(id==='clientProfit' && Array.isArray(clientProfitFilterIds) && clientProfitFilterIds.length){
+    const names=clientProfitFilterIds.map(cid=>{const c=clients.find(x=>x.id===cid);return esc(c?.name||'عميل محذوف');}).join('، ');
+    extra=`<div><strong>العملاء:</strong> ${names}</div>`;
+  }
+  if(id==='ledger'){
+    const a=(typeof chartOfAccounts!=='undefined')?chartOfAccounts.find(x=>x.id===ledgerAccountId):null;
+    if(a) extra=`<div><strong>الحساب:</strong> ${esc(a.name)}</div>`;
+  }
+  const info=`<div class="doc-info">
+      <div><strong>تاريخ التقرير:</strong> ${today()}</div>
+      ${def.kind==='asof'?`<div><strong>الأرصدة كما في:</strong> ${to}</div>`:`<div><strong>الفترة:</strong> ${from} → ${to}</div>`}
+      ${extra}
+    </div>`;
+  const body=info+inner;
+  const suffix=def.kind==='asof'?`-${to}`:`-${from}-إلى-${to}`;
+  await sendDocument(def.title, body, `${def.file}${suffix}.pdf`);
 }
 
 // ===== SUPPLIERS =====
