@@ -2132,31 +2132,19 @@ let auditLog=[];
 // العمولة والخصم الاتنين بيتسجلوا ربح (حساب خصم مكتسب/عمولات في قيد المستند نفسه، فبيتمسح ويتعدّل مع المستند تلقائيًا)،
 // وبيتضافوا للخزنة. الأرقام بيكتبها المستخدم بنفسه. مفيش أي لمس لحركات المخزن أو الكميات.
 function isMobileBiz(){ return !!(companyProfile&&companyProfile.businessType==='mobile'); }
-let _mobState={inv:{c:'',d:'',p:''},ret:{c:'',d:'',p:''}};
+let _mobState={inv:{c:'',d:''},ret:{c:'',d:''}};
 function mobSet(k,f,v){ if(_mobState[k]) _mobState[k][f]=v; }
 function mobNum(v){ const n=Number(v); return (isFinite(n)&&n>0)?n:0; }
-function mobFieldsHtml(pfx,c,d,stateKey,pid,lines){
+function mobFieldsHtml(pfx,c,d,stateKey){
   if(!isMobileBiz()) return '';
   const ev=(f)=>stateKey?` oninput="mobSet('${stateKey}','${f}',this.value)"`:'';
-  const eff=pid||mobUniqueItem(lines)||'';
-  const opts=stock.map(p=>`<option value="${esc(p.id)}"${p.id===eff?' selected':''}>${esc(p.name)}</option>`).join('');
   return `<div class="form-row" data-mob="1">
     <div class="form-group"><div class="lbl">عمولة (ج)</div><input type="number" min="0" step="any" id="${pfx}_mcomm" placeholder="0.00" value="${c?esc(String(c)):''}"${ev('c')}></div>
     <div class="form-group"><div class="lbl">خصم (ج)</div><input type="number" min="0" step="any" id="${pfx}_mdisc" placeholder="0.00" value="${d?esc(String(d)):''}"${ev('d')}></div>
-  </div>
-  <div class="form-row" data-mob="1"><div class="form-group"><div class="lbl">الصنف اللي العمولة تزود كميته <span style="font-weight:normal;font-size:11px;color:var(--tx-717d7e,#717D7E)">(مطلوب لو كتبت عمولة)</span></div>
-    <select id="${pfx}_mitem"${stateKey?` onchange="mobSet('${stateKey}','p',this.value)"`:''}><option value="">— اختر الصنف —</option>${opts}</select></div></div>`;
+  </div>`;
 }
-// الصنف الوحيد في سطور المستند (لو فيه صنف واحد بس مختلف) — بيتعرض كاختيار افتراضي، والمستخدم يقدر يغيّره
-function mobUniqueItem(lines){
-  const ids=[...new Set((lines||[]).filter(l=>l&&l.productId).map(l=>l.productId))];
-  return ids.length===1?ids[0]:'';
-}
-// الصنف الفعلي للعمولة: اللي اختاره المستخدم، وإلا الصنف الوحيد في المستند. مفيش تخمين لو فيه أكتر من صنف.
-function mobEffItem(chosen,lines){
-  if(chosen && stock.some(p=>p.id===chosen)) return chosen;
-  return mobUniqueItem(lines)||'';
-}
+// الصنف اللي بتروحله العمولة تلقائي: أول سطر فيه صنف في المستند (بيع/مرتجع). التحصيل مفيهوش أصناف.
+function mobEffItem(lines){ const l=(lines||[]).find(x=>x&&x.productId); return l?l.productId:''; }
 function mobDocFields(c,d,pid){
   if(!isMobileBiz()) return {};
   const o={}; c=mobNum(c); d=mobNum(d);
@@ -2165,10 +2153,12 @@ function mobDocFields(c,d,pid){
   return o;
 }
 // سطور القيد الإضافية: مدين الخزنة / دائن خصم مكتسب (علامة mob عشان تتعرض "عمولات وخصومات محل الموبيلات" في قائمة الدخل)
-function mobJournalLines(c,d){
-  // الخصم بس هنا (مدين الخزنة / دائن ربح). ربح العمولة بيترحّل لوحده من reconcileCogsJournals بقيمة الكمية اللي دخلت المخزن فعليًا (بالتكلفة)
+function mobJournalLines(c,d,withCash){
+  // الخصم: مدين الخزنة / دائن ربح. العمولة في البيع/المرتجع بتترحّل لوحدها من reconcileCogsJournals بقيمة الكمية اللي دخلت المخزن (بالتكلفة).
+  // العمولة في التحصيل (مفيش صنف): مدين الخزنة / دائن ربح (withCash=true).
   if(!isMobileBiz()) return [];
-  const out=[]; d=mobNum(d);
+  const out=[]; d=mobNum(d); c=mobNum(c);
+  if(withCash && c>0){ out.push({accountId:'cash',debit:c,credit:0}); out.push({accountId:'discountEarned',debit:0,credit:c,mob:'commission'}); }
   if(d>0){ out.push({accountId:'cash',debit:d,credit:0}); out.push({accountId:'discountEarned',debit:0,credit:d,mob:'discount'}); }
   return out;
 }
@@ -8455,7 +8445,7 @@ function renderInvoices(){
           <div class="form-group"><div class="lbl">التاريخ</div><input type="date" required id="inv_date" data-rec="${editInvoiceId||'new'}" value="${editingInv?(keptFormDate('inv_date',editInvoiceId)||editingInv.date||invResumeDate||_curInvDate||businessDate()):(invResumeDate||_curInvDate||businessDate())}"></div>
         </div>
         ${bkInputHtml('inv_bookno',invBookNo,' oninput="invBookNo=this.value"')}
-        ${mobFieldsHtml('inv',_mobState.inv.c,_mobState.inv.d,'inv',_mobState.inv.p,invLines)}
+        ${mobFieldsHtml('inv',_mobState.inv.c,_mobState.inv.d,'inv')}
         <div class="divider"></div>
         <div class="section-title">📦 أصناف الفاتورة ${invItemsCount>0?`<span style="font-weight:normal;color:var(--tx-717d7e,#717D7E)">(${invItemsCount} ${invItemsCount===1?'صنف':(invItemsCount<=10?'أصناف':'صنف')})</span>`:''}</div>
         ${linesHtml}
@@ -8480,7 +8470,7 @@ function renderInvoices(){
           <div class="btn-row">
             <button class="btn ${editingInv?'orange':'green'}" onclick="saveInvoice()">${editingInv?'✓ حفظ التعديل':'✓ حفظ الفاتورة'}</button>
             ${!editingInv?`<button class="btn-outline" style="border-color:#D68910;color:var(--tx-d68910,#D68910)" onclick="holdCurrentInvoice()">⏸️ علّق الفاتورة</button>`:''}
-            <button class="btn-outline" onclick="showInvForm=false;editInvoiceId=null;_mobState.inv={c:'',d:'',p:''};renderInvoices()">إلغاء</button>
+            <button class="btn-outline" onclick="showInvForm=false;editInvoiceId=null;_mobState.inv={c:'',d:''};renderInvoices()">إلغاء</button>
           </div>
         </div>
       </div>
@@ -8581,7 +8571,7 @@ function editInvoice(id){
   invOverallDiscount=Number(inv.overallDiscount)||0;
   invOvMode=inv.overallDiscountMode==='amt'?'amt':'pct';invOvAmt=invOvMode==='amt'?(Number(inv.overallDiscountAmt)||0):0;
   invIsCash=!!inv.isCash;invBookNo=bookNoOf(inv);
-  _mobState.inv={c:inv.mobCommission||'',d:inv.mobDiscount||'',p:inv.mobCommItem||''};
+  _mobState.inv={c:inv.mobCommission||'',d:inv.mobDiscount||''};
   // لو الفاتورة دي كانت آجل واتسجلها سداد دفعة أولى تلقائي وقت الحفظ، بنرجّع قيمته هنا عشان يظهر في فورم التعديل
   const existingDownPay=payments.find(p=>p.invoiceId===inv.id&&p.isDownPaymentAuto);
   invDownPayment=existingDownPay?Number(existingDownPay.amount)||0:0;
@@ -8696,8 +8686,7 @@ function saveInvoice(){
 // بيرجّع الفاتورة المحفوظة عند النجاح، أو null/undefined عند أي فشل (نفس التوست بيتعرض زي الأول)
 function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo=''){
   const _mobIC=isMobileBiz()?mobNum(_mobState.inv.c):0, _mobID=isMobileBiz()?mobNum(_mobState.inv.d):0;
-  const _mobIP=_mobIC>0?mobEffItem(_mobState.inv.p,invLines):'';
-  if(_mobIC>0 && !_mobIP){showToast('اختر الصنف اللي العمولة تزود كميته');return;}
+  const _mobIP=_mobIC>0?mobEffItem(invLines):'';
   if(!clientId){showToast('اختر عميل');return;}
   if(invLines.some(l=>!l.productId&&!l.productName.trim())){showToast('أدخل اسم المنتج لكل سطر');return;}
 
@@ -8825,7 +8814,7 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo=''){
   }
   // ميموري آخر سعر بيع لكل صنف — بتاخد بالتاريخ الفعلي للفاتورة، مش بترتيب الحفظ، عشان تعديل فاتورة قديمة متبوظش سعر أحدث منها
   invLines.forEach(l=>{ if(l.productId && Number(l.price)>0){ const p=stock.find(s=>s.id===l.productId); if(p && (!p.lastSalePriceDate || date>=p.lastSalePriceDate)){ p.lastSalePrice=Number(l.price); p.lastSalePriceDate=date; } } });
-  save();showInvForm=false;editInvoiceId=null;invLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',discount:'',bonus:'',expiry:'',saleUnit:''}];invOverallDiscount=0;invOvMode='pct';invOvAmt=0;invIsCash=false;invDownPayment=0;invBookNo='';_mobState.inv={c:'',d:'',p:''};renderInvoices();
+  save();showInvForm=false;editInvoiceId=null;invLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',discount:'',bonus:'',expiry:'',saleUnit:''}];invOverallDiscount=0;invOvMode='pct';invOvAmt=0;invIsCash=false;invDownPayment=0;invBookNo='';_mobState.inv={c:'',d:''};renderInvoices();
   return inv;
 }
 
@@ -8886,7 +8875,7 @@ function _heldVisibleToCurrentRole(h){
 function _resetInvoiceFormState(){
   showInvForm=false;editInvoiceId=null;
   invLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',discount:'',bonus:'',expiry:'',saleUnit:''}];
-  invOverallDiscount=0;invOvMode='pct';invOvAmt=0;invIsCash=false;invDownPayment=0;invBookNo='';_mobState.inv={c:'',d:'',p:''};
+  invOverallDiscount=0;invOvMode='pct';invOvAmt=0;invIsCash=false;invDownPayment=0;invBookNo='';_mobState.inv={c:'',d:''};
 }
 
 // شبكة أمان عامة: بتتنادى من أي مكان تاني في البرنامج ممكن يمسح فاتورة جديدة مفتوحة (زرار من الرئيسية،
@@ -9138,7 +9127,7 @@ function renderPayments(){
   // إصلاح: فلتر تاريخ قايمة التحصيلات كان بيمسح فورم التحصيل المفتوح (العميل/المبلغ/التاريخ/الخصم/الملاحظة)
   if(!showPayForm) editPayId=null;
   const _editingPay=editPayId?(payments.find(p=>p.id===editPayId)||null):null;
-  const _payFormSnap=(showPayForm&&!_payEditFresh)?formSnap(['pay_client','pay_amount','pay_date','pay_discount','pay_mcomm','pay_mdisc','pay_mitem','pay_note','pay_invoice','pay_via','pay_bank','pay_ref','pay_bookno']):null;
+  const _payFormSnap=(showPayForm&&!_payEditFresh)?formSnap(['pay_client','pay_amount','pay_date','pay_discount','pay_mcomm','pay_mdisc','pay_note','pay_invoice','pay_via','pay_bank','pay_ref','pay_bookno']):null;
   _payEditFresh=false;
   const sorted=[...payments].filter(p=>(!isRestrictedRole()||roleCanSee(p))&&(!payFromDate||p.date>=payFromDate)&&(!payToDate||p.date<=payToDate)).sort((a,b)=>tsKey(b).localeCompare(tsKey(a)));
   const payPeriodTotal=sorted.reduce((s,p)=>s+p.amount,0);
@@ -9174,7 +9163,7 @@ function renderPayments(){
         <div class="form-row">
           <div class="form-group"><div class="lbl">خصم مسموح به (ج) — اختياري</div><input type="number" id="pay_discount" placeholder="0.00" min="0" value="${_editingPay&&_editingPay.discount?_editingPay.discount:''}"></div>
         </div>
-        ${mobFieldsHtml('pay',_editingPay?_editingPay.mobCommission:'',_editingPay?_editingPay.mobDiscount:'',null,_editingPay?_editingPay.mobCommItem:'',null)}
+        ${mobFieldsHtml('pay',_editingPay?_editingPay.mobCommission:'',_editingPay?_editingPay.mobDiscount:'')}
         <div class="form-row">
           <div class="form-group"><div class="lbl">ملاحظة</div><input type="text" id="pay_note" placeholder="كاش / شيك / تحويل..." value="${_editingPay?esc(_editingPay.note||''):''}"></div>
         </div>
@@ -9296,9 +9285,7 @@ function deletePayment(id){
     logActivity('delete','تحصيل من عميل',(clients.find(c=>c.id===_payItem?.clientId)?.name||''),fmt(_payItem?.amount||0)+' ج');
     recordDeletion('payments',id);
     payments=payments.filter(p=>p.id!==id);
-    mobDropCommMovements(id);
     removeJournalBySource('payment', id);
-    reconcileCogsJournals();
     save();renderPayments();
   });
 }
@@ -9318,8 +9305,6 @@ function savePayment(){
   const discount=Number(document.getElementById('pay_discount')?.value||0);
   const _mobC=isMobileBiz()?Number(document.getElementById('pay_mcomm')?.value||0):0, _mobD=isMobileBiz()?Number(document.getElementById('pay_mdisc')?.value||0):0;
   if(_mobC<0||_mobD<0){showToast('لا يمكن إدخال مبلغ سالب');return;}
-  const _mobP=(isMobileBiz()&&_mobC>0)?(document.getElementById('pay_mitem')?.value||''):'';
-  if(_mobC>0 && !_mobP){showToast('اختر الصنف اللي العمولة تزود كميته');return;}
   const date=document.getElementById('pay_date')?.value||businessDate();
   const note=document.getElementById('pay_note')?.value||'';
   const invoiceId=document.getElementById('pay_invoice')?.value||null;
@@ -9334,7 +9319,7 @@ function savePayment(){
   if(_oldPay && isRestrictedRole() && !roleCanModify(_oldPay)) return;
   const _vp=viaRead('pay',_oldPay); if(_vp===null) return;
   const pay=_oldPay?{..._oldPay,clientId,invoiceId,amount,discount:discount||undefined,date,note,bookNo:bookNo||undefined}:{id:uid(),..._devField(),clientId,invoiceId,amount,discount:discount||undefined,date,note,...bkField(bookNo),createdAt:new Date().toISOString()};
-  if(isMobileBiz()){ delete pay.mobCommission; delete pay.mobDiscount; Object.assign(pay,mobDocFields(_mobC,_mobD,_mobP)); }
+  if(isMobileBiz()){ delete pay.mobCommission; delete pay.mobDiscount; Object.assign(pay,mobDocFields(_mobC,_mobD)); }
   if(_oldPay){
     payments=payments.filter(p=>p.id!==_oldPay.id);
     removeJournalBySource('payment', _oldPay.id);
@@ -9347,10 +9332,8 @@ function savePayment(){
   if(cashAmount>0) lines.push({accountId:viaAccountId(pay),debit:cashAmount,credit:0});
   if(discount>0) lines.push({accountId:'discountAllowed',debit:discount,credit:0});
   lines.push({accountId:'ar',debit:0,credit:amount});
-  mobJournalLines(_mobC,_mobD).forEach(l=>lines.push(l));
-  mobDropCommMovements(pay.id); mobAddCommMovement(pay.id,date,'تحصيل',_mobP,_mobC);
+  mobJournalLines(_mobC,_mobD,true).forEach(l=>lines.push(l));
   postJournal('payment', pay.id, date, discount>0?`تحصيل من عميل (شامل خصم مسموح ${fmt(discount)} ج)`:'تحصيل من عميل', lines);
-  if(isMobileBiz()) reconcileCogsJournals();
   save();showPayForm=false;editPayId=null;renderPayments();
 }
 
@@ -9593,7 +9576,7 @@ function renderReturns(){
           </div>
         </div>
         ${bkInputHtml('ret_bookno',retBookNo,' oninput="retBookNo=this.value"')}
-        ${mobFieldsHtml('ret',_mobState.ret.c,_mobState.ret.d,'ret',_mobState.ret.p,retLines)}
+        ${mobFieldsHtml('ret',_mobState.ret.c,_mobState.ret.d,'ret')}
         ${useInvoiceLink?`
         <div class="form-row">
           <div class="form-group" style="flex:2">
@@ -9629,7 +9612,7 @@ function renderReturns(){
           <div style="font-weight:bold;font-size:16px;color:var(--tx-1e8449,#1E8449)">إجمالي المرتجع: ${fmt(total)} جنيه</div>
           <div class="btn-row">
             <button class="btn ${_editingRet?'orange':'green'}" onclick="saveReturn()">${_editingRet?'✓ حفظ التعديل':'✓ حفظ المرتجع'}</button>
-            <button class="btn-outline" onclick="showRetForm=false;editReturnId=null;retLegacyEdit=false;_mobState.ret={c:'',d:'',p:''};renderReturns()">إلغاء</button>
+            <button class="btn-outline" onclick="showRetForm=false;editReturnId=null;retLegacyEdit=false;_mobState.ret={c:'',d:''};renderReturns()">إلغاء</button>
           </div>
         </div>
       </div>
@@ -9738,8 +9721,7 @@ function saveReturn(){
   const bookNo=String(document.getElementById('ret_bookno')?.value??retBookNo??'').trim();
   if(!clientId){showToast('اختر عميل');return;}
   const _mobRC=isMobileBiz()?mobNum(_mobState.ret.c):0;
-  const _mobRP=_mobRC>0?mobEffItem(_mobState.ret.p,retLines):'';
-  if(_mobRC>0 && !_mobRP){showToast('اختر الصنف اللي العمولة تزود كميته');return;}
+  const _mobRP=_mobRC>0?mobEffItem(retLines):'';
   const useInvoiceLink=stock.length>0;
   if(useInvoiceLink && !retInvoiceIds.length && !retLegacyEdit){showToast('اختر الفاتورة الأصلية للمرتجع');return;}
   if(retLines.some(l=>!l.productId&&!l.productName.trim())){showToast('أدخل اسم المنتج لكل سطر');return;}
@@ -9821,7 +9803,7 @@ function saveReturn(){
     // ميموري آخر سعر مردود مبيعات لكل صنف — بالتاريخ الفعلي مش بترتيب الحفظ
     retLines.forEach(l=>{ if(l.productId && Number(l.price)>0){ const p=stock.find(s=>s.id===l.productId); if(p && (!p.lastSaleReturnPriceDate || date>=p.lastSaleReturnPriceDate)){ p.lastSaleReturnPrice=Number(l.price); p.lastSaleReturnPriceDate=date; } } });
     save();
-    showRetForm=false;editReturnId=null;retLegacyEdit=false;retBookNo='';_mobState.ret={c:'',d:'',p:''};
+    showRetForm=false;editReturnId=null;retLegacyEdit=false;retBookNo='';_mobState.ret={c:'',d:''};
     retLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',expiry:'',saleUnit:''}];
     retIsCashRefund=false;
     retInvoiceIds=[];
@@ -9844,7 +9826,7 @@ function editReturn(id){
   retLines=(r.lines||[]).map(l=>{ const {alloc,...rest}=l; return {...rest,id:l.id||uid(),priceManual:true}; });
   if(!retLines.length) retLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',expiry:'',saleUnit:''}];
   retIsCashRefund=!!r.cashRefund;retBookNo=bookNoOf(r);
-  _mobState.ret={c:r.mobCommission||'',d:r.mobDiscount||'',p:r.mobCommItem||''};
+  _mobState.ret={c:r.mobCommission||'',d:r.mobDiscount||''};
   retInvoiceIds=((r.invoiceIds&&r.invoiceIds.length)?r.invoiceIds:(r.invoiceId?[r.invoiceId]:[])).filter(iid=>invoices.some(i=>i.id===iid));
   retLegacyEdit=stock.length>0 && !retInvoiceIds.length; // مردود قديم من غير فاتورة أصلية: نسمح بتعديله من غير ما نجبره يربطه
   showRetForm=true; retDetailId=null; retDetailFromClient=null;
