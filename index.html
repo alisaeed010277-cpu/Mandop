@@ -2126,6 +2126,73 @@ let companyProfile={name:'',phone:'',businessType:''};
 // (unshift)، ومحدود بآخر 500 عملية بس عشان الحجم مايكبرش من غير داعي. راجع logActivity() تحت.
 let auditLog=[];
 
+
+// ===== محل الموبيلات فقط: خانتين "عمولة" و"خصم" في التحصيل والمرتجع والبيع =====
+// كل حاجة هنا مشروطة بنوع النشاط "موبايلات" (isMobileBiz). في أي نوع نشاط تاني: مفيش خانات، ومفيش أي تغيير في القيود ولا الحفظ.
+// العمولة والخصم الاتنين بيتسجلوا ربح (حساب خصم مكتسب/عمولات في قيد المستند نفسه، فبيتمسح ويتعدّل مع المستند تلقائيًا)،
+// وبيتضافوا للخزنة. الأرقام بيكتبها المستخدم بنفسه. مفيش أي لمس لحركات المخزن أو الكميات.
+function isMobileBiz(){ return !!(companyProfile&&companyProfile.businessType==='mobile'); }
+let _mobState={inv:{c:'',d:'',p:''},ret:{c:'',d:'',p:''}};
+function mobSet(k,f,v){ if(_mobState[k]) _mobState[k][f]=v; }
+function mobNum(v){ const n=Number(v); return (isFinite(n)&&n>0)?n:0; }
+function mobFieldsHtml(pfx,c,d,stateKey,pid,lines){
+  if(!isMobileBiz()) return '';
+  const ev=(f)=>stateKey?` oninput="mobSet('${stateKey}','${f}',this.value)"`:'';
+  const eff=pid||mobUniqueItem(lines)||'';
+  const opts=stock.map(p=>`<option value="${esc(p.id)}"${p.id===eff?' selected':''}>${esc(p.name)}</option>`).join('');
+  return `<div class="form-row" data-mob="1">
+    <div class="form-group"><div class="lbl">عمولة (ج)</div><input type="number" min="0" step="any" id="${pfx}_mcomm" placeholder="0.00" value="${c?esc(String(c)):''}"${ev('c')}></div>
+    <div class="form-group"><div class="lbl">خصم (ج)</div><input type="number" min="0" step="any" id="${pfx}_mdisc" placeholder="0.00" value="${d?esc(String(d)):''}"${ev('d')}></div>
+  </div>
+  <div class="form-row" data-mob="1"><div class="form-group"><div class="lbl">الصنف اللي العمولة تزود كميته <span style="font-weight:normal;font-size:11px;color:var(--tx-717d7e,#717D7E)">(مطلوب لو كتبت عمولة)</span></div>
+    <select id="${pfx}_mitem"${stateKey?` onchange="mobSet('${stateKey}','p',this.value)"`:''}><option value="">— اختر الصنف —</option>${opts}</select></div></div>`;
+}
+// الصنف الوحيد في سطور المستند (لو فيه صنف واحد بس مختلف) — بيتعرض كاختيار افتراضي، والمستخدم يقدر يغيّره
+function mobUniqueItem(lines){
+  const ids=[...new Set((lines||[]).filter(l=>l&&l.productId).map(l=>l.productId))];
+  return ids.length===1?ids[0]:'';
+}
+// الصنف الفعلي للعمولة: اللي اختاره المستخدم، وإلا الصنف الوحيد في المستند. مفيش تخمين لو فيه أكتر من صنف.
+function mobEffItem(chosen,lines){
+  if(chosen && stock.some(p=>p.id===chosen)) return chosen;
+  return mobUniqueItem(lines)||'';
+}
+function mobDocFields(c,d,pid){
+  if(!isMobileBiz()) return {};
+  const o={}; c=mobNum(c); d=mobNum(d);
+  if(c>0){ o.mobCommission=c; if(pid) o.mobCommItem=pid; }
+  if(d>0) o.mobDiscount=d;
+  return o;
+}
+// سطور القيد الإضافية: مدين الخزنة / دائن خصم مكتسب (علامة mob عشان تتعرض "عمولات وخصومات محل الموبيلات" في قائمة الدخل)
+function mobJournalLines(c,d){
+  // الخصم بس هنا (مدين الخزنة / دائن ربح). ربح العمولة بيترحّل لوحده من reconcileCogsJournals بقيمة الكمية اللي دخلت المخزن فعليًا (بالتكلفة)
+  if(!isMobileBiz()) return [];
+  const out=[]; d=mobNum(d);
+  if(d>0){ out.push({accountId:'cash',debit:d,credit:0}); out.push({accountId:'discountEarned',debit:0,credit:d,mob:'discount'}); }
+  return out;
+}
+function mobDropCommMovements(docId){
+  movements.filter(m=>m.mobCommFor===docId).forEach(m=>recordDeletion('movements',m.id));
+  movements=movements.filter(m=>m.mobCommFor!==docId);
+}
+function mobAddCommMovement(docId,date,label,pid,c){
+  c=mobNum(c);
+  if(!isMobileBiz()||!(c>0)||!pid) return;
+  movements.push({id:uid(),productId:pid,type:'in',qty:c,date,note:'عمولة محل الموبيلات - '+label,mobCommFor:docId,expiry:''});
+}
+// إجمالي عمولات/خصومات محل الموبيلات في فترة (للتقارير)
+function mobProfitMovement(fromDate,toDate){
+  let t=0;
+  journalEntries.forEach(j=>{
+    if(fromDate && j.date<fromDate) return;
+    if(toDate && j.date>toDate) return;
+    (j.lines||[]).forEach(l=>{ if(l.mob && l.accountId==='discountEarned') t+=(Number(l.credit)||0)-(Number(l.debit)||0); });
+  });
+  return t;
+}
+function mobProfitUpTo(toDate){ return mobProfitMovement('',toDate); }
+
 // ===== تخصيص النشاط: نمطين تقنيين (medical/simple) تحت 4 اختيارات ظاهرة للعميل =====
 // مفيش أي اختيار محفوظ (كل العملاء الحاليين النهاردة) ⇒ currentMode() بترجع 'medical'
 // يعني بالظبط سلوك التطبيق النهاردة، بدون أي فرق. راجع خطة-تخصيص-النشاط.md.
@@ -3241,6 +3308,20 @@ function reconcileCogsJournals(){
               :[{accountId:'equity',debit:amt,credit:0},{accountId:'inventory',debit:0,credit:amt}]);
   });
   journalEntries.filter(j=>j.sourceType==='stockAdjust' && !_adjLive.has(j.sourceId)).map(j=>j.sourceId).forEach(sid=>removeJournalBySource('stockAdjust',sid));
+  // محل الموبيلات: ربح العمولة = قيمة الكمية اللي اتضافت للصنف بتكلفته (نفس مبلغ قيد المخزن اليدوي) — مقابل حقوق الملكية، فصافي حقوق الملكية صفر ومفيش أي ترقيع
+  { const _mc=new Set();
+    movements.forEach(m=>{
+      if(!m.mobCommFor) return;
+      _mc.add(m.id);
+      const a=byAdjust.get(m.id); const amt=a?(Number(a.amount)||0):0;
+      const ex=journalEntries.find(j=>j.sourceType==='mobCommProfit' && j.sourceId===m.id);
+      if(amt<0.01){ if(ex) removeJournalBySource('mobCommProfit',m.id); return; }
+      if(ex && ex.date===m.date && ex.lines.length===2 && Math.abs((Number(ex.lines[0].debit)||0)-amt)<1e-9) return;
+      removeJournalBySource('mobCommProfit',m.id);
+      postJournal('mobCommProfit',m.id,m.date,'ربح عمولة - محل الموبيلات',[{accountId:'equity',debit:amt,credit:0},{accountId:'discountEarned',debit:0,credit:amt,mob:'commission'}]);
+    });
+    journalEntries.filter(j=>j.sourceType==='mobCommProfit' && !_mc.has(j.sourceId)).map(j=>j.sourceId).forEach(sid=>removeJournalBySource('mobCommProfit',sid));
+  }
   // تصحيح تلقائي لقيود المخزون اللي مستنداتها موجودة (شراء/رصيد أول/تحويل/مرتجع شراء) لو اختلفت عن مستنداتها،
   // عشان رقم المخزون في الميزانية يفضل مطابق للتقرير من غير تدخل. القيود بس هي اللي بتتغير — مستند ولا رصيد عميل/مورد.
   try{ _applyInventoryJournalFixes(true); }catch(e){ console.error('inventory auto-heal failed',e); }
@@ -8374,6 +8455,7 @@ function renderInvoices(){
           <div class="form-group"><div class="lbl">التاريخ</div><input type="date" required id="inv_date" data-rec="${editInvoiceId||'new'}" value="${editingInv?(keptFormDate('inv_date',editInvoiceId)||editingInv.date||invResumeDate||_curInvDate||businessDate()):(invResumeDate||_curInvDate||businessDate())}"></div>
         </div>
         ${bkInputHtml('inv_bookno',invBookNo,' oninput="invBookNo=this.value"')}
+        ${mobFieldsHtml('inv',_mobState.inv.c,_mobState.inv.d,'inv',_mobState.inv.p,invLines)}
         <div class="divider"></div>
         <div class="section-title">📦 أصناف الفاتورة ${invItemsCount>0?`<span style="font-weight:normal;color:var(--tx-717d7e,#717D7E)">(${invItemsCount} ${invItemsCount===1?'صنف':(invItemsCount<=10?'أصناف':'صنف')})</span>`:''}</div>
         ${linesHtml}
@@ -8398,7 +8480,7 @@ function renderInvoices(){
           <div class="btn-row">
             <button class="btn ${editingInv?'orange':'green'}" onclick="saveInvoice()">${editingInv?'✓ حفظ التعديل':'✓ حفظ الفاتورة'}</button>
             ${!editingInv?`<button class="btn-outline" style="border-color:#D68910;color:var(--tx-d68910,#D68910)" onclick="holdCurrentInvoice()">⏸️ علّق الفاتورة</button>`:''}
-            <button class="btn-outline" onclick="showInvForm=false;editInvoiceId=null;renderInvoices()">إلغاء</button>
+            <button class="btn-outline" onclick="showInvForm=false;editInvoiceId=null;_mobState.inv={c:'',d:'',p:''};renderInvoices()">إلغاء</button>
           </div>
         </div>
       </div>
@@ -8499,6 +8581,7 @@ function editInvoice(id){
   invOverallDiscount=Number(inv.overallDiscount)||0;
   invOvMode=inv.overallDiscountMode==='amt'?'amt':'pct';invOvAmt=invOvMode==='amt'?(Number(inv.overallDiscountAmt)||0):0;
   invIsCash=!!inv.isCash;invBookNo=bookNoOf(inv);
+  _mobState.inv={c:inv.mobCommission||'',d:inv.mobDiscount||'',p:inv.mobCommItem||''};
   // لو الفاتورة دي كانت آجل واتسجلها سداد دفعة أولى تلقائي وقت الحفظ، بنرجّع قيمته هنا عشان يظهر في فورم التعديل
   const existingDownPay=payments.find(p=>p.invoiceId===inv.id&&p.isDownPaymentAuto);
   invDownPayment=existingDownPay?Number(existingDownPay.amount)||0:0;
@@ -8612,6 +8695,9 @@ function saveInvoice(){
 // downPayment: سداد دفعة أولى اختياري (بيتجاهل لو isCash=true) — بيتسجل كسداد فوري جزئي بنفس فكرة سداد فاتورة الكاش الكامل
 // بيرجّع الفاتورة المحفوظة عند النجاح، أو null/undefined عند أي فشل (نفس التوست بيتعرض زي الأول)
 function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo=''){
+  const _mobIC=isMobileBiz()?mobNum(_mobState.inv.c):0, _mobID=isMobileBiz()?mobNum(_mobState.inv.d):0;
+  const _mobIP=_mobIC>0?mobEffItem(_mobState.inv.p,invLines):'';
+  if(_mobIC>0 && !_mobIP){showToast('اختر الصنف اللي العمولة تزود كميته');return;}
   if(!clientId){showToast('اختر عميل');return;}
   if(invLines.some(l=>!l.productId&&!l.productName.trim())){showToast('أدخل اسم المنتج لكل سطر');return;}
 
@@ -8700,17 +8786,19 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo=''){
   const invId = editInvoiceId || uid();
   const invNumber = removedInv ? removedInv.number : nextDocNumber(invoices,'invoice');
   const createdAt = removedInv ? removedInv.createdAt : new Date().toISOString();
+  mobDropCommMovements(editInvoiceId||''); // محل الموبيلات: حركة العمولة القديمة تتشال بعد ما كل الفحوصات تعدّي
   removedMovements.forEach(m=>recordDeletion('movements',m.id)); // وصلنا هنا يبقى التعديل هيتحفظ فعلاً (بعد كل فحوصات الرصيد) - الحركات القديمة دي هتتشال نهائيًا ومحتاجة تتزامن
   // لو كان في سداد فوري تلقائي مرتبط بالفاتورة دي من قبل (حالة تعديل فاتورة كاش أو فاتورة آجل بدفعة أولى)، بنشيله الأول وهنعيد إنشاؤه لو لسه مطلوب
   const oldAutoPay = payments.find(p=>p.invoiceId===invId && (p.isCashAuto||p.isDownPaymentAuto));
   if(oldAutoPay){ recordDeletion('payments',oldAutoPay.id); payments=payments.filter(p=>p.id!==oldAutoPay.id); removeJournalBySource('payment', oldAutoPay.id); }
-  const inv={id:invId,number:invNumber,..._scSeriesField(removedInv),..._devField(removedInv),clientId,date,lines:invLines.map(l=>_cleanLineDisc({...l,qty:Number(l.qty),price:Number(l.price),discount:Number(l.discount||0),bonus:Number(l.bonus||0)})),subtotal,overallDiscount,...(invOvMode==='amt'?{overallDiscountMode:'amt',overallDiscountAmt:Number(invOvAmt)||0}:{}),total,isCash,createdAt,...bkField(bookNo),createdBy:removedInv?removedInv.createdBy:(isRestrictedRole()?currentRole:undefined)};
+  const inv={id:invId,number:invNumber,..._scSeriesField(removedInv),..._devField(removedInv),clientId,date,lines:invLines.map(l=>_cleanLineDisc({...l,qty:Number(l.qty),price:Number(l.price),discount:Number(l.discount||0),bonus:Number(l.bonus||0)})),subtotal,overallDiscount,...(invOvMode==='amt'?{overallDiscountMode:'amt',overallDiscountAmt:Number(invOvAmt)||0}:{}),total,isCash,createdAt,...bkField(bookNo),...mobDocFields(_mobIC,_mobID,_mobIP),createdBy:removedInv?removedInv.createdBy:(isRestrictedRole()?currentRole:undefined)};
   invoices.push(inv);
   if(removedInv){
     logActivity('edit','فاتورة مبيعات','#'+docNo(inv),(clients.find(c=>c.id===clientId)?.name||'')+' • '+fmt(total)+' ج');
   }
   removeJournalBySource('invoice', inv.id);
-  postJournal('invoice', inv.id, date, 'فاتورة مبيعات #'+docNo(inv), [{accountId:'ar',debit:total,credit:0},{accountId:'sales',debit:0,credit:total}]);
+  postJournal('invoice', inv.id, date, 'فاتورة مبيعات #'+docNo(inv), [{accountId:'ar',debit:total,credit:0},{accountId:'sales',debit:0,credit:total},...mobJournalLines(_mobIC,_mobID)]);
+  mobAddCommMovement(inv.id,date,'ف.مبيعات #'+docNo(inv),_mobIP,_mobIC);
   reconcileCogsJournals(); // بيحسب ويرحّل تكلفة البضاعة المباعة لكل الفواتير (بما فيها دي) بمتوسط التكلفة الصحيح وقت كل عملية بيع — بدل حساب مكرر هنا كان ممكن يختلف عن نتيجة إعادة التسوية
   // خصم الكمية الفعلية + البونص من المخزن — دايمًا بالوحدة الأساسية للصنف حتى لو السطر اتباع بوحدة تجزئة
   invLines.forEach(l=>{
@@ -8737,7 +8825,7 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo=''){
   }
   // ميموري آخر سعر بيع لكل صنف — بتاخد بالتاريخ الفعلي للفاتورة، مش بترتيب الحفظ، عشان تعديل فاتورة قديمة متبوظش سعر أحدث منها
   invLines.forEach(l=>{ if(l.productId && Number(l.price)>0){ const p=stock.find(s=>s.id===l.productId); if(p && (!p.lastSalePriceDate || date>=p.lastSalePriceDate)){ p.lastSalePrice=Number(l.price); p.lastSalePriceDate=date; } } });
-  save();showInvForm=false;editInvoiceId=null;invLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',discount:'',bonus:'',expiry:'',saleUnit:''}];invOverallDiscount=0;invOvMode='pct';invOvAmt=0;invIsCash=false;invDownPayment=0;invBookNo='';renderInvoices();
+  save();showInvForm=false;editInvoiceId=null;invLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',discount:'',bonus:'',expiry:'',saleUnit:''}];invOverallDiscount=0;invOvMode='pct';invOvAmt=0;invIsCash=false;invDownPayment=0;invBookNo='';_mobState.inv={c:'',d:'',p:''};renderInvoices();
   return inv;
 }
 
@@ -8753,6 +8841,7 @@ function deleteInvoice(id){
     invoices=invoices.filter(i=>i.id!==id);
     movements.filter(m=>m.invoiceId===id).forEach(m=>recordDeletion('movements',m.id));
     movements=movements.filter(m=>m.invoiceId!==id);
+    mobDropCommMovements(id);
     removeJournalBySource('invoice', id);
     removeJournalBySource('invoiceCogs', id);
     reconcileCogsJournals();
@@ -8797,7 +8886,7 @@ function _heldVisibleToCurrentRole(h){
 function _resetInvoiceFormState(){
   showInvForm=false;editInvoiceId=null;
   invLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',discount:'',bonus:'',expiry:'',saleUnit:''}];
-  invOverallDiscount=0;invOvMode='pct';invOvAmt=0;invIsCash=false;invDownPayment=0;invBookNo='';
+  invOverallDiscount=0;invOvMode='pct';invOvAmt=0;invIsCash=false;invDownPayment=0;invBookNo='';_mobState.inv={c:'',d:'',p:''};
 }
 
 // شبكة أمان عامة: بتتنادى من أي مكان تاني في البرنامج ممكن يمسح فاتورة جديدة مفتوحة (زرار من الرئيسية،
@@ -9049,7 +9138,7 @@ function renderPayments(){
   // إصلاح: فلتر تاريخ قايمة التحصيلات كان بيمسح فورم التحصيل المفتوح (العميل/المبلغ/التاريخ/الخصم/الملاحظة)
   if(!showPayForm) editPayId=null;
   const _editingPay=editPayId?(payments.find(p=>p.id===editPayId)||null):null;
-  const _payFormSnap=(showPayForm&&!_payEditFresh)?formSnap(['pay_client','pay_amount','pay_date','pay_discount','pay_note','pay_invoice','pay_via','pay_bank','pay_ref','pay_bookno']):null;
+  const _payFormSnap=(showPayForm&&!_payEditFresh)?formSnap(['pay_client','pay_amount','pay_date','pay_discount','pay_mcomm','pay_mdisc','pay_mitem','pay_note','pay_invoice','pay_via','pay_bank','pay_ref','pay_bookno']):null;
   _payEditFresh=false;
   const sorted=[...payments].filter(p=>(!isRestrictedRole()||roleCanSee(p))&&(!payFromDate||p.date>=payFromDate)&&(!payToDate||p.date<=payToDate)).sort((a,b)=>tsKey(b).localeCompare(tsKey(a)));
   const payPeriodTotal=sorted.reduce((s,p)=>s+p.amount,0);
@@ -9085,6 +9174,7 @@ function renderPayments(){
         <div class="form-row">
           <div class="form-group"><div class="lbl">خصم مسموح به (ج) — اختياري</div><input type="number" id="pay_discount" placeholder="0.00" min="0" value="${_editingPay&&_editingPay.discount?_editingPay.discount:''}"></div>
         </div>
+        ${mobFieldsHtml('pay',_editingPay?_editingPay.mobCommission:'',_editingPay?_editingPay.mobDiscount:'',null,_editingPay?_editingPay.mobCommItem:'',null)}
         <div class="form-row">
           <div class="form-group"><div class="lbl">ملاحظة</div><input type="text" id="pay_note" placeholder="كاش / شيك / تحويل..." value="${_editingPay?esc(_editingPay.note||''):''}"></div>
         </div>
@@ -9206,7 +9296,9 @@ function deletePayment(id){
     logActivity('delete','تحصيل من عميل',(clients.find(c=>c.id===_payItem?.clientId)?.name||''),fmt(_payItem?.amount||0)+' ج');
     recordDeletion('payments',id);
     payments=payments.filter(p=>p.id!==id);
+    mobDropCommMovements(id);
     removeJournalBySource('payment', id);
+    reconcileCogsJournals();
     save();renderPayments();
   });
 }
@@ -9224,6 +9316,10 @@ function savePayment(){
   const clientId=document.getElementById('pay_client')?.value;
   const cashAmount=Number(document.getElementById('pay_amount')?.value||0);
   const discount=Number(document.getElementById('pay_discount')?.value||0);
+  const _mobC=isMobileBiz()?Number(document.getElementById('pay_mcomm')?.value||0):0, _mobD=isMobileBiz()?Number(document.getElementById('pay_mdisc')?.value||0):0;
+  if(_mobC<0||_mobD<0){showToast('لا يمكن إدخال مبلغ سالب');return;}
+  const _mobP=(isMobileBiz()&&_mobC>0)?(document.getElementById('pay_mitem')?.value||''):'';
+  if(_mobC>0 && !_mobP){showToast('اختر الصنف اللي العمولة تزود كميته');return;}
   const date=document.getElementById('pay_date')?.value||businessDate();
   const note=document.getElementById('pay_note')?.value||'';
   const invoiceId=document.getElementById('pay_invoice')?.value||null;
@@ -9238,6 +9334,7 @@ function savePayment(){
   if(_oldPay && isRestrictedRole() && !roleCanModify(_oldPay)) return;
   const _vp=viaRead('pay',_oldPay); if(_vp===null) return;
   const pay=_oldPay?{..._oldPay,clientId,invoiceId,amount,discount:discount||undefined,date,note,bookNo:bookNo||undefined}:{id:uid(),..._devField(),clientId,invoiceId,amount,discount:discount||undefined,date,note,...bkField(bookNo),createdAt:new Date().toISOString()};
+  if(isMobileBiz()){ delete pay.mobCommission; delete pay.mobDiscount; Object.assign(pay,mobDocFields(_mobC,_mobD,_mobP)); }
   if(_oldPay){
     payments=payments.filter(p=>p.id!==_oldPay.id);
     removeJournalBySource('payment', _oldPay.id);
@@ -9250,7 +9347,10 @@ function savePayment(){
   if(cashAmount>0) lines.push({accountId:viaAccountId(pay),debit:cashAmount,credit:0});
   if(discount>0) lines.push({accountId:'discountAllowed',debit:discount,credit:0});
   lines.push({accountId:'ar',debit:0,credit:amount});
+  mobJournalLines(_mobC,_mobD).forEach(l=>lines.push(l));
+  mobDropCommMovements(pay.id); mobAddCommMovement(pay.id,date,'تحصيل',_mobP,_mobC);
   postJournal('payment', pay.id, date, discount>0?`تحصيل من عميل (شامل خصم مسموح ${fmt(discount)} ج)`:'تحصيل من عميل', lines);
+  if(isMobileBiz()) reconcileCogsJournals();
   save();showPayForm=false;editPayId=null;renderPayments();
 }
 
@@ -9493,6 +9593,7 @@ function renderReturns(){
           </div>
         </div>
         ${bkInputHtml('ret_bookno',retBookNo,' oninput="retBookNo=this.value"')}
+        ${mobFieldsHtml('ret',_mobState.ret.c,_mobState.ret.d,'ret',_mobState.ret.p,retLines)}
         ${useInvoiceLink?`
         <div class="form-row">
           <div class="form-group" style="flex:2">
@@ -9528,7 +9629,7 @@ function renderReturns(){
           <div style="font-weight:bold;font-size:16px;color:var(--tx-1e8449,#1E8449)">إجمالي المرتجع: ${fmt(total)} جنيه</div>
           <div class="btn-row">
             <button class="btn ${_editingRet?'orange':'green'}" onclick="saveReturn()">${_editingRet?'✓ حفظ التعديل':'✓ حفظ المرتجع'}</button>
-            <button class="btn-outline" onclick="showRetForm=false;editReturnId=null;retLegacyEdit=false;renderReturns()">إلغاء</button>
+            <button class="btn-outline" onclick="showRetForm=false;editReturnId=null;retLegacyEdit=false;_mobState.ret={c:'',d:'',p:''};renderReturns()">إلغاء</button>
           </div>
         </div>
       </div>
@@ -9636,6 +9737,9 @@ function saveReturn(){
   const date=document.getElementById('ret_date')?.value||businessDate();
   const bookNo=String(document.getElementById('ret_bookno')?.value??retBookNo??'').trim();
   if(!clientId){showToast('اختر عميل');return;}
+  const _mobRC=isMobileBiz()?mobNum(_mobState.ret.c):0;
+  const _mobRP=_mobRC>0?mobEffItem(_mobState.ret.p,retLines):'';
+  if(_mobRC>0 && !_mobRP){showToast('اختر الصنف اللي العمولة تزود كميته');return;}
   const useInvoiceLink=stock.length>0;
   if(useInvoiceLink && !retInvoiceIds.length && !retLegacyEdit){showToast('اختر الفاتورة الأصلية للمرتجع');return;}
   if(retLines.some(l=>!l.productId&&!l.productName.trim())){showToast('أدخل اسم المنتج لكل سطر');return;}
@@ -9679,6 +9783,7 @@ function saveReturn(){
       returns=returns.filter(r=>r.id!==_oldRet.id);
       movements.filter(m=>m.returnId===_oldRet.id).forEach(m=>recordDeletion('movements',m.id));
       movements=movements.filter(m=>m.returnId!==_oldRet.id);
+      mobDropCommMovements(_oldRet.id);
       removeJournalBySource('return',_oldRet.id);
       removeJournalBySource('returnCogs',_oldRet.id);
       removeJournalBySource('returnRefund',_oldRet.id);
@@ -9696,12 +9801,13 @@ function saveReturn(){
     const _usedInvIds=[];
     _retSavedLines.forEach(l=>(l.alloc||[]).forEach(a=>{ if(!_usedInvIds.includes(a.invoiceId)) _usedInvIds.push(a.invoiceId); }));
     const _retInvIds=_usedInvIds.length?_usedInvIds:(useInvoiceLink?[...retInvoiceIds]:[]);
-    const ret={id:_oldRet?_oldRet.id:uid(),number:_oldRet?_oldRet.number:nextDocNumber(returns,'return'),..._scSeriesField(_oldRet),..._devField(_oldRet),clientId,invoiceId:_retInvIds[0],invoiceIds:_retInvIds.length?_retInvIds:undefined,date,lines:_retSavedLines,total,cashRefund,...bkField(bookNo),createdAt:_oldRet?_oldRet.createdAt:new Date().toISOString()};
+    const ret={id:_oldRet?_oldRet.id:uid(),number:_oldRet?_oldRet.number:nextDocNumber(returns,'return'),..._scSeriesField(_oldRet),..._devField(_oldRet),clientId,invoiceId:_retInvIds[0],invoiceIds:_retInvIds.length?_retInvIds:undefined,date,lines:_retSavedLines,total,cashRefund,...bkField(bookNo),...mobDocFields(_mobState.ret.c,_mobState.ret.d,_mobRP),createdAt:_oldRet?_oldRet.createdAt:new Date().toISOString()};
     if(_oldRet){ if(_oldRet.createdBy) ret.createdBy=_oldRet.createdBy; logActivity('edit','مردود مبيعات','#'+docNo(ret),(clients.find(c=>c.id===clientId)?.name||'')+' • '+fmt(total)+' ج'); }
     else if(isRestrictedRole()) ret.createdBy=currentRole;
     returns.push(ret);
     postJournal('return',ret.id,date,'مردود مبيعات #'+docNo(ret),
-      [{accountId:'sales',debit:total,credit:0},{accountId:'ar',debit:0,credit:total}]);
+      [{accountId:'sales',debit:total,credit:0},{accountId:'ar',debit:0,credit:total},...mobJournalLines(_mobState.ret.c,_mobState.ret.d)]);
+    mobAddCommMovement(ret.id,date,'مردود مبيعات #'+docNo(ret),_mobRP,_mobState.ret.c);
     reconcileCogsJournals(); // بيحسب ويرحّل تكلفة المرتجع ده (وأي فاتورة تانية ممكن تتأثر) بمتوسط التكلفة الصحيح وقتها
     // مردود نقدي: بيترد للعميل كاش فورًا من الخزنة — قيد عكسي لتحصيل نقدي (Dr العملاء / Cr الخزنة)، بنفس منطق فاتورة الكاش بالظبط بس معكوس
     if(cashRefund && total>0){
@@ -9715,7 +9821,7 @@ function saveReturn(){
     // ميموري آخر سعر مردود مبيعات لكل صنف — بالتاريخ الفعلي مش بترتيب الحفظ
     retLines.forEach(l=>{ if(l.productId && Number(l.price)>0){ const p=stock.find(s=>s.id===l.productId); if(p && (!p.lastSaleReturnPriceDate || date>=p.lastSaleReturnPriceDate)){ p.lastSaleReturnPrice=Number(l.price); p.lastSaleReturnPriceDate=date; } } });
     save();
-    showRetForm=false;editReturnId=null;retLegacyEdit=false;retBookNo='';
+    showRetForm=false;editReturnId=null;retLegacyEdit=false;retBookNo='';_mobState.ret={c:'',d:'',p:''};
     retLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',expiry:'',saleUnit:''}];
     retIsCashRefund=false;
     retInvoiceIds=[];
@@ -9738,6 +9844,7 @@ function editReturn(id){
   retLines=(r.lines||[]).map(l=>{ const {alloc,...rest}=l; return {...rest,id:l.id||uid(),priceManual:true}; });
   if(!retLines.length) retLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',expiry:'',saleUnit:''}];
   retIsCashRefund=!!r.cashRefund;retBookNo=bookNoOf(r);
+  _mobState.ret={c:r.mobCommission||'',d:r.mobDiscount||'',p:r.mobCommItem||''};
   retInvoiceIds=((r.invoiceIds&&r.invoiceIds.length)?r.invoiceIds:(r.invoiceId?[r.invoiceId]:[])).filter(iid=>invoices.some(i=>i.id===iid));
   retLegacyEdit=stock.length>0 && !retInvoiceIds.length; // مردود قديم من غير فاتورة أصلية: نسمح بتعديله من غير ما نجبره يربطه
   showRetForm=true; retDetailId=null; retDetailFromClient=null;
@@ -9755,6 +9862,7 @@ function deleteReturn(id){
     returns=returns.filter(r=>r.id!==id);
     movements.filter(m=>m.returnId===id).forEach(m=>recordDeletion('movements',m.id));
     movements=movements.filter(m=>m.returnId!==id);
+    mobDropCommMovements(id);
     removeJournalBySource('return',id);
     removeJournalBySource('returnCogs',id);
     removeJournalBySource('returnRefund',id);
@@ -13790,7 +13898,8 @@ function renderIncomeStatementHtml(fromVal,toVal){
     ${directCost>0?row('(-) تكلفة مباشرة أخرى (مصاريف مصنّفة)', directCost):''}
     ${row('(-) مصاريف تشغيلية', opex)}
     ${discountAllowed>0?row('(-) خصم مسموح به (عملاء)', discountAllowed):''}
-    ${discountEarned>0?row('(+) خصم مكتسب (موردين)', discountEarned):''}
+    ${(discountEarned-mobProfitMovement(fromVal,toVal))>0.004?row('(+) خصم مكتسب (موردين)', discountEarned-mobProfitMovement(fromVal,toVal)):''}
+    ${mobProfitMovement(fromVal,toVal)>0?row('(+) عمولات وخصومات (محل الموبيلات)', mobProfitMovement(fromVal,toVal)):''}
     ${row('= صافي الربح', netProfit, {bold:true, border:true, color:netProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
     <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 تكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف. لو صنف اتباع من غير ما يكون له سعر شراء مسجّل (رصيد افتتاحي أو فاتورة شراء)، تكلفته بتحسب صفر مؤقتًا لحد ما تتسجّل تكلفته — وقتها الأرقام بتتظبط تلقائيًا من غير أي تعديل يدوي.</div>`;
 }
@@ -13822,7 +13931,8 @@ function renderNetProfitReportHtml(fromVal,toVal){
     ${row('(-) تكلفة البضاعة المباعة', cogs)}
     ${row('= مجمل الربح', grossProfit, {bold:true, border:true, color:grossProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
     ${row('(-) إجمالي المصروفات', totalExpenses)}
-    ${discountEarned>0?row('(+) خصم مكتسب (موردين)', discountEarned):''}
+    ${(discountEarned-mobProfitMovement(fromVal,toVal))>0.004?row('(+) خصم مكتسب (موردين)', discountEarned-mobProfitMovement(fromVal,toVal)):''}
+    ${mobProfitMovement(fromVal,toVal)>0?row('(+) عمولات وخصومات (محل الموبيلات)', mobProfitMovement(fromVal,toVal)):''}
     ${row('= صافي الربح', netProfit, {bold:true, border:true, color:netProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
     <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 إجمالي المصروفات بيشمل المصاريف التشغيلية والتكلفة المباشرة والخصم المسموح به للعملاء. صافي المبيعات بعد خصم المرتجعات، وتكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف.</div>`;
 }
