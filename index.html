@@ -1189,11 +1189,65 @@ async function _sha256Hex(str){
   let h=0; for(let i=0;i<str.length;i++){ h=(h*31 + str.charCodeAt(i))>>>0; }
   return 'f'+h.toString(16);
 }
+// ============================================================
+// تخزين آمن لبيانات الاعتماد (الـ PIN بأنواعه + إجابات أسئلة الأمان) — إصلاح أمني:
+//   • ملح (Salt) عشوائي خاص بكل جهاز + اشتقاق بطيء PBKDF2-HMAC-SHA-256 بـ 150 ألف جولة،
+//     بدل SHA-256 سريع بلا ملح كان بيخلي تخمين PIN من 4 أرقام مسألة ثواني لو حد وصل لملف البيانات.
+//   • توافق كامل مع الأجهزة الحالية: الهاش القديم (نص SHA-256) بيتحقق بيه عادي أول مرة،
+//     وبيترحّل تلقائيًا للصيغة الجديدة عند أول فتح ناجح — محدش هيحتاج يعيد ضبط الـ PIN بتاعه.
+//   • حدّ محاولات: 5 محاولات غلط ورا بعض → قفل مؤقت 30 ثانية بيتضاعف مع كل محاولة (لحد 15 دقيقة).
+// ============================================================
+const _PIN_PBKDF2_ITER=150000;
+function _b64enc(bytes){ let s=''; bytes.forEach(b=>s+=String.fromCharCode(b)); return btoa(s); }
+function _b64dec(str){ const s=atob(str); const out=new Uint8Array(s.length); for(let i=0;i<s.length;i++) out[i]=s.charCodeAt(i); return out; }
+async function _pbkdf2B64(secret, saltBytes, iter){
+  const key=await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), 'PBKDF2', false, ['deriveBits']);
+  const bits=await crypto.subtle.deriveBits({name:'PBKDF2', salt:saltBytes, iterations:iter, hash:'SHA-256'}, key, 256);
+  return _b64enc(new Uint8Array(bits));
+}
+function _iterWeakHash(secret, saltHex, iter){
+  let h1=0xdeadbeef, h2=0x41c6ce57; const str=saltHex+'::'+secret;
+  for(let n=0;n<iter;n++){ for(let i=0;i<str.length;i++){ const ch=str.charCodeAt(i); h1=Math.imul(h1^ch,2654435761); h2=Math.imul(h2^ch,1597334677); } h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909); h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909); }
+  return (h2>>>0).toString(16).padStart(8,'0')+(h1>>>0).toString(16).padStart(8,'0');
+}
+function _legacyWeakHex(str){ let h=0; for(let i=0;i<str.length;i++){ h=(h*31 + str.charCodeAt(i))>>>0; } return 'f'+h.toString(16); }
+async function _setCredHash(storageKey, prefix, secret){
+  const salt=new Uint8Array(16);
+  try{ crypto.getRandomValues(salt); }catch(e){ for(let i=0;i<16;i++) salt[i]=Math.floor(Math.random()*256); }
+  if(window.crypto && crypto.subtle && crypto.subtle.importKey){
+    try{ const h=await _pbkdf2B64(prefix+secret, salt, _PIN_PBKDF2_ITER); DB.set(storageKey,{v:2,s:_b64enc(salt),i:_PIN_PBKDF2_ITER,h}); return; }catch(e){}
+  }
+  // متصفح نادر من غير SubtleCrypto: هاش مملّح مكرر 20 ألف جولة (أضعف من PBKDF2 لكن أقوى بكتير من المرة الواحدة)
+  const saltHex=Array.from(salt).map(b=>b.toString(16).padStart(2,'0')).join('');
+  DB.set(storageKey,{v:2,f:1,s:saltHex,i:20000,h:_iterWeakHash(prefix+secret,saltHex,20000)});
+}
+function _ctEqual(a,b){ if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length) return false; let d=0; for(let i=0;i<a.length;i++) d|=a.charCodeAt(i)^b.charCodeAt(i); return d===0; }
+// ===== حدّ محاولات فتح القفل (بيتخزن في _pinGuard بمفتاح بيانات الاعتماد نفسه) =====
+function _pinGuardAll(){ return DB.get('_pinGuard')||{}; }
+function pinLockRemainingSec(storageKey){ const g=_pinGuardAll()[storageKey]; if(!g||!g.until) return 0; const r=Math.ceil((g.until-Date.now())/1000); return r>0?r:0; }
+function _pinGuardFail(storageKey){ const all=_pinGuardAll(); const g=all[storageKey]||{fails:0,until:0}; g.fails=(g.fails||0)+1; if(g.fails>=5){ g.until=Date.now()+Math.min(900, 30*Math.pow(2,g.fails-5))*1000; } all[storageKey]=g; DB.set('_pinGuard',all); }
+function _pinGuardReset(storageKey){ const all=_pinGuardAll(); if(all[storageKey]){ delete all[storageKey]; DB.set('_pinGuard',all); } }
+async function _verifyCred(storageKey, prefix, secret, countAttempt){
+  const stored=DB.get(storageKey); if(!stored) return false;
+  if(countAttempt && pinLockRemainingSec(storageKey)>0) return false; // مقفول مؤقتًا — حتى الـ PIN الصح بيترد لحد ما القفل يخلص
+  let ok=false;
+  if(typeof stored==='string'){
+    // صيغة قديمة (قبل الإصلاح): SHA-256 سريع بلا ملح، أو هاش الطوارئ القديم — بنتحقق بيهم مرة وحدة وبنرحّل للجديد عند النجاح
+    ok=_ctEqual(await _sha256Hex(prefix+secret), stored) || _ctEqual(_legacyWeakHex(prefix+secret), stored);
+    if(ok){ try{ await _setCredHash(storageKey,prefix,secret); }catch(e){} }
+  } else if(stored && stored.v===2){
+    if(stored.f){ ok=_ctEqual(_iterWeakHash(prefix+secret, stored.s, stored.i||20000), stored.h); }
+    else if(window.crypto && crypto.subtle && crypto.subtle.importKey){ try{ ok=_ctEqual(await _pbkdf2B64(prefix+secret, _b64dec(stored.s), stored.i||_PIN_PBKDF2_ITER), stored.h); }catch(e){ ok=false; } }
+  }
+  if(countAttempt){ if(ok) _pinGuardReset(storageKey); else _pinGuardFail(storageKey); }
+  return ok;
+}
+
 function hasPinSet(){ return !!DB.get('_pinHash'); }
-async function _setPinHash(pin){ DB.set('_pinHash', await _sha256Hex('pin::'+pin)); }
-async function verifyPin(pin){ const stored=DB.get('_pinHash'); if(!stored) return false; return (await _sha256Hex('pin::'+pin))===stored; }
-async function _setSecurityAnswerHash(ans){ DB.set('_pinA', await _sha256Hex('ans::'+ans.trim().toLowerCase())); }
-async function verifySecurityAnswer(ans){ const stored=DB.get('_pinA'); if(!stored) return false; return (await _sha256Hex('ans::'+ans.trim().toLowerCase()))===stored; }
+async function _setPinHash(pin){ return _setCredHash('_pinHash','pin::',pin); }
+async function verifyPin(pin, countAttempt){ return _verifyCred('_pinHash','pin::',pin, countAttempt); }
+async function _setSecurityAnswerHash(ans){ return _setCredHash('_pinA','ans::',ans.trim().toLowerCase()); }
+async function verifySecurityAnswer(ans, countAttempt){ return _verifyCred('_pinA','ans::',ans.trim().toLowerCase(), countAttempt); }
 
 // ============================================================
 // نظام صلاحيات المالك/العامل — طبقة مستقلة تمامًا فوق نظام الـ PIN
@@ -1204,15 +1258,15 @@ async function verifySecurityAnswer(ans){ const stored=DB.get('_pinA'); if(!stor
 // ============================================================
 let currentRole = DB.get('_currentRole') || 'owner';
 function hasWorkerPinSet(){ return !!DB.get('_workerPinHash'); }
-async function _setWorkerPinHash(pin){ DB.set('_workerPinHash', await _sha256Hex('wpin::'+pin)); }
-async function verifyWorkerPin(pin){ const stored=DB.get('_workerPinHash'); if(!stored) return false; return (await _sha256Hex('wpin::'+pin))===stored; }
+async function _setWorkerPinHash(pin){ return _setCredHash('_workerPinHash','wpin::',pin); }
+async function verifyWorkerPin(pin, countAttempt){ return _verifyCred('_workerPinHash','wpin::',pin, countAttempt); }
 
 // ===== الشخص 1 (p1) — دور تاني مقيّد، صلاحياته أوسع من العامل =====
 // ملاحظة توافق مهمة: هوية العامل الداخلية ('worker' / _workerPinHash / createdBy:'worker') متتغيرتش
 // خالص، عشان أجهزة وبيانات العملاء الحاليين تفضل شغالة بالظبط زي ما هي. التغيير في الأسماء الظاهرة بس.
 function hasP1PinSet(){ return !!DB.get('_p1PinHash'); }
-async function _setP1PinHash(pin){ DB.set('_p1PinHash', await _sha256Hex('p1pin::'+pin)); }
-async function verifyP1Pin(pin){ const stored=DB.get('_p1PinHash'); if(!stored) return false; return (await _sha256Hex('p1pin::'+pin))===stored; }
+async function _setP1PinHash(pin){ return _setCredHash('_p1PinHash','p1pin::',pin); }
+async function verifyP1Pin(pin, countAttempt){ return _verifyCred('_p1PinHash','p1pin::',pin, countAttempt); }
 function isRestrictedRole(){ return currentRole==='worker' || currentRole==='p1'; }
 // التبويبات المسموحة لكل دور مقيّد (العامل: الفواتير بس زي ما كان بالظبط)
 // ===== صلاحيات كل شخص — صاحب النشاط بيظبطها بنفسه من زرار 👤 الصلاحيات =====
@@ -1294,10 +1348,10 @@ function _lamLabel(label){ return label.startsWith('ال') ? 'لل'+label.slice(
 // مفاتيح تخزين مستقلة (_alHash / _alQ / _alA) وبادئة هاش مختلفة، ومفيش أي تداخل مع _pinHash / _workerPinHash / _p1PinHash.
 // ============================================================
 function hasAppLockSet(){ return !!DB.get('_alHash'); }
-async function _setAppLockHash(pin){ DB.set('_alHash', await _sha256Hex('alock::'+pin)); }
-async function verifyAppLock(pin){ const stored=DB.get('_alHash'); if(!stored) return false; return (await _sha256Hex('alock::'+pin))===stored; }
-async function _setAppLockAnswerHash(ans){ DB.set('_alA', await _sha256Hex('alans::'+ans.trim().toLowerCase())); }
-async function verifyAppLockAnswer(ans){ const stored=DB.get('_alA'); if(!stored) return false; return (await _sha256Hex('alans::'+ans.trim().toLowerCase()))===stored; }
+async function _setAppLockHash(pin){ return _setCredHash('_alHash','alock::',pin); }
+async function verifyAppLock(pin, countAttempt){ return _verifyCred('_alHash','alock::',pin, countAttempt); }
+async function _setAppLockAnswerHash(ans){ return _setCredHash('_alA','alans::',ans.trim().toLowerCase()); }
+async function verifyAppLockAnswer(ans, countAttempt){ return _verifyCred('_alA','alans::',ans.trim().toLowerCase(), countAttempt); }
 // PIN قفل التطبيق بيعرفه الشخص اللي ماسك الجهاز — فلازم يبقى مختلف تمامًا عن PIN المالك (وإلا يقدر يرجع لوضع المالك بيه)
 async function _equalsAppLock(pin){ return hasAppLockSet() && await verifyAppLock(pin); }
 async function _appLockConflictMsg(pin){
@@ -1407,7 +1461,9 @@ async function _submitPinUnlock(){
   const val=(inp&&inp.value||'').trim();
   const msg=document.getElementById('pinLockMsg');
   if(!val){ msg.style.color='#FFD700'; msg.textContent='من فضلك أدخل الـ PIN'; return; }
-  const ok = await verifyPin(val);
+  const _remPin=pinLockRemainingSec('_pinHash');
+  if(_remPin>0){ msg.style.color='#FF6B6B'; msg.textContent='🔒 محاولات غلط كتير — استنى '+_remPin+' ثانية وحاول تاني'; return; }
+  const ok = await verifyPin(val, true);
   if(ok){
     const el=document.getElementById('pinLockScreen'); if(el) el.remove();
     _restorePinScreenChrome();
@@ -1478,7 +1534,9 @@ async function _submitAppPinUnlock(){
   const val=(inp&&inp.value||'').trim();
   const msg=document.getElementById('appLockMsg');
   if(!val){ msg.style.color='#FFD700'; msg.textContent='من فضلك أدخل الـ PIN'; return; }
-  const ok = await verifyAppLock(val);
+  const _remAl=pinLockRemainingSec('_alHash');
+  if(_remAl>0){ msg.style.color='#FF6B6B'; msg.textContent='🔒 محاولات غلط كتير — استنى '+_remAl+' ثانية وحاول تاني'; return; }
+  const ok = await verifyAppLock(val, true);
   if(ok){
     const el=document.getElementById('appPinLockScreen'); if(el) el.remove();
     _restoreChromeAfterAppLock();
@@ -1508,8 +1566,10 @@ async function _verifyAppPinRecovery(){
   const ans=document.getElementById('appPinRecoveryAnswer').value.trim();
   const msg=document.getElementById('appPinRecoveryMsg');
   if(!ans){ msg.style.color='#FFD700'; msg.textContent='من فضلك اكتب إجابتك'; return; }
-  const ok = await verifyAppLockAnswer(ans);
-  if(!ok){ msg.style.color='#FF6B6B'; msg.textContent='❌ الإجابة مش صح'; return; }
+  const _remAa=pinLockRemainingSec('_alA');
+  if(_remAa>0){ msg.style.color='#FF6B6B'; msg.textContent='🔒 محاولات غلط كتير — استنى '+_remAa+' ثانية وحاول تاني'; return; }
+  const ok = await verifyAppLockAnswer(ans, true);
+  if(!ok){ const _rAa=pinLockRemainingSec('_alA'); msg.style.color='#FF6B6B'; msg.textContent=_rAa>0?('🔒 محاولات غلط كتير — القفل اتقفل '+_rAa+' ثانية'):'❌ الإجابة مش صح'; return; }
   const box=document.getElementById('forgotAppPinBox');
   box.innerHTML=`
     <div class="pls-hint" style="color:rgba(255,255,255,.9);margin-bottom:8px">اكتب PIN جديد لقفل التطبيق (من ٤ لـ ٨ أرقام)</div>
@@ -1658,8 +1718,10 @@ async function _verifyPinRecovery(){
   const ans=document.getElementById('pinRecoveryAnswer').value.trim();
   const msg=document.getElementById('pinRecoveryMsg');
   if(!ans){ msg.style.color='#FFD700'; msg.textContent='من فضلك اكتب إجابتك'; return; }
-  const ok = await verifySecurityAnswer(ans);
-  if(!ok){ msg.style.color='#FF6B6B'; msg.textContent='❌ الإجابة مش صح'; return; }
+  const _remPa=pinLockRemainingSec('_pinA');
+  if(_remPa>0){ msg.style.color='#FF6B6B'; msg.textContent='🔒 محاولات غلط كتير — استنى '+_remPa+' ثانية وحاول تاني'; return; }
+  const ok = await verifySecurityAnswer(ans, true);
+  if(!ok){ const _rPa=pinLockRemainingSec('_pinA'); msg.style.color='#FF6B6B'; msg.textContent=_rPa>0?('🔒 محاولات غلط كتير — القفل اتقفل '+_rPa+' ثانية'):'❌ الإجابة مش صح'; return; }
   const box=document.getElementById('forgotPinBox');
   box.innerHTML=`
     <div class="pls-hint" style="color:rgba(255,255,255,.9);margin-bottom:8px">اكتب PIN جديد (٤ أرقام على الأقل)</div>
@@ -1998,17 +2060,22 @@ async function _submitWorkerHandoverUnlock(){
   const val=(inp&&inp.value||'').trim();
   const msg=document.getElementById('workerHandoverMsg');
   if(!val){ msg.style.color='#FFD700'; msg.textContent='من فضلك أدخل الـ PIN'; return; }
+  const _remHo=pinLockRemainingSec('_handover');
+  if(_remHo>0){ msg.style.color='#FFD700'; msg.textContent='🔒 محاولات غلط كتير — استنى '+_remHo+' ثانية وحاول تاني'; return; }
   let _role=null;
   if(hasWorkerPinSet() && await verifyWorkerPin(val)) _role='worker';
   else if(hasP1PinSet() && await verifyP1Pin(val)) _role='p1';
   if(_role){
+    _pinGuardReset('_handover');
     const el=document.getElementById('workerHandoverScreen'); if(el) el.remove();
     currentRole=_role; DB.set('_currentRole',_role);
     _applyRoleUI();
     switchTab(roleAllowedTabs()[0]||'invoices');
     showToast('👤 وضع '+roleLabel(_role)+' شغال دلوقتي');
   } else {
-    msg.style.color='#FFD700'; msg.textContent='❌ الـ PIN غلط';
+    _pinGuardFail('_handover');
+    const _rHo=pinLockRemainingSec('_handover');
+    msg.style.color='#FFD700'; msg.textContent=_rHo>0?('🔒 محاولات غلط كتير — القفل اتقفل '+_rHo+' ثانية'):'❌ الـ PIN غلط';
     if(inp){ inp.value=''; inp.focus(); }
   }
 }
@@ -2062,7 +2129,9 @@ async function _submitOwnerReturnUnlock(){
   const val=(inp&&inp.value||'').trim();
   const msg=document.getElementById('ownerReturnMsg');
   if(!val){ msg.style.color='#FFD700'; msg.textContent='من فضلك أدخل الـ PIN'; return; }
-  const ok = await verifyPin(val);
+  const _remOr=pinLockRemainingSec('_pinHash');
+  if(_remOr>0){ msg.style.color='#FFD700'; msg.textContent='🔒 محاولات غلط كتير — استنى '+_remOr+' ثانية وحاول تاني'; return; }
+  const ok = await verifyPin(val, true);
   if(ok){
     const el=document.getElementById('ownerReturnScreen'); if(el) el.remove();
     currentRole='owner'; DB.set('_currentRole','owner');
@@ -2883,6 +2952,8 @@ const DEFAULT_CHART_OF_ACCOUNTS=[
   {id:'directcost',code:'5300',name:'تكلفة مباشرة',               type:'expense'},
   {id:'discountAllowed',code:'5400',name:'خصم مسموح به (عملاء)',   type:'expense'},
   {id:'discountEarned',code:'4200',name:'خصم مكتسب (موردين)',      type:'revenue'},
+  {id:'vatInput', code:'1220', name:'ضريبة قيمة مضافة — مدخلات (قابلة للاسترداد)', type:'asset'},
+  {id:'vatOutput',code:'2120', name:'ضريبة قيمة مضافة — مستحقة (مخرجات)',          type:'liability'},
 ];
 function getAccount(id){ return chartOfAccounts.find(a=>a.id===id); }
 
@@ -2931,6 +3002,29 @@ function accountPeriodMovement(accountId, fromDate, toDate){
   const net=totalDebit-totalCredit;
   return {totalDebit, totalCredit, debit: net>=0?net:0, credit: net<0?-net:0};
 }
+
+// ============================================================
+// ضريبة القيمة المضافة (VAT) — اختيارية بالكامل ومعطّلة افتراضيًا.
+// بتتفعّل من بيانات الشركة (companyProfile.vatEnabled + vatRate). الأسعار اللي المستخدم
+// بيدخلها بتفضل زي ما هي (قبل الضريبة)، والضريبة بتتضاف فوق الإجمالي الصافي بعد الخصومات،
+// وبتتخزن على المستند نفسه (vatAmount + vatRate) عشان تعديل/إعادة ترحيل المستند بعدين
+// يستخدم نفس نسبته الأصلية حتى لو الإعداد اتغير. أي مستند قديم (قبل الميزة) مفيهوش
+// vatAmount فبيتعامل كأنه صفر ضريبة — قيوده وحساباته بتفضل مطابقة لما كانت عليه بالظبط.
+// ============================================================
+function _round2(n){ return Math.round((Number(n)||0)*100)/100; }
+function vatEnabled(){ return !!(typeof companyProfile!=='undefined' && companyProfile && companyProfile.vatEnabled); }
+function vatRatePct(){ return vatEnabled()? (Number(companyProfile.vatRate)||0) : 0; }
+// نسبة مستند: لو المستند موجود أصلًا (تعديل/مصدر مرتجع) بنستخدم نسبته المخزنة حتى لو صفر،
+// ولو مستند جديد خالص بنستخدم نسبة الإعداد الحالي.
+function _docVatRate(prevDoc){ if(prevDoc) return Number(prevDoc.vatRate)||0; return vatRatePct(); }
+function _docVatAmount(netTotal, prevDoc){ const r=_docVatRate(prevDoc); return r>0? _round2((Number(netTotal)||0)*r/100) : 0; }
+function _docVat(doc){ return Math.max(0, Number(doc&&doc.vatAmount)||0); }
+// بانِيّات سطور القيود — مصدر واحد للحقيقة بيستخدمه الحفظ والترحيل الرجعي والتصحيح التلقائي،
+// عشان أي إعادة ترحيل تطلع نفس القيد بالظبط (ومن غير ضريبة بتطلع نفس سطور ما قبل الميزة حرفيًا).
+function _invoiceJournalLines(inv){ const t=Number(inv.total)||0, vat=_docVat(inv); const lines=[{accountId:'ar',debit:t,credit:0},{accountId:'sales',debit:0,credit:t-vat}]; if(vat>0) lines.push({accountId:'vatOutput',debit:0,credit:vat}); return lines; }
+function _purchaseJournalLines(pur){ const t=Number(pur.total)||0, vat=_docVat(pur); const lines=[{accountId:'inventory',debit:t-vat,credit:0}]; if(vat>0) lines.push({accountId:'vatInput',debit:vat,credit:0}); lines.push({accountId:'ap',debit:0,credit:t}); return lines; }
+function _returnJournalLines(ret){ const t=Number(ret.total)||0, vat=_docVat(ret); const lines=[{accountId:'sales',debit:t-vat,credit:0}]; if(vat>0) lines.push({accountId:'vatOutput',debit:vat,credit:0}); lines.push({accountId:'ar',debit:0,credit:t}); return lines; }
+function _purReturnJournalLines(ret){ const t=Number(ret.total)||0, vat=_docVat(ret); const lines=[{accountId:'ap',debit:t,credit:0},{accountId:'inventory',debit:0,credit:t-vat}]; if(vat>0) lines.push({accountId:'vatInput',debit:0,credit:vat}); return lines; }
 
 // ============================================================
 // محرك تكلفة المخزون — متوسط مرجح متحرك (Moving Weighted Average) مربوط بالتاريخ
@@ -3140,7 +3234,7 @@ function diagnoseInventoryLedger(){
   // فواتير المشتريات
   purchases.forEach(pur=>{
     const k='purchase|'+pur.id; seen.add(k);
-    const actual=net[k]||0, total=Number(pur.total)||0;
+    const actual=net[k]||0, total=(Number(pur.total)||0)-(Number(pur.vatAmount)||0); // صافي من الضريبة: قيد المخزون بيترحّل بالقيمة قبل الضريبة
     const exists=hasJ.has(k);
     const label='فاتورة مشتريات #'+docNo(pur)+' ('+(pur.date||'')+')';
     if((!exists && total>=0.01) || (exists && Math.abs(actual-total)>=0.01)){
@@ -3172,7 +3266,7 @@ function diagnoseInventoryLedger(){
   // مرتجعات المشتريات (الجزء الأساسي بالإجمالي — فرق التكلفة بيتسوّى تلقائي)
   purchaseReturns.forEach(ret=>{
     const k='purReturn|'+ret.id; seen.add(k);
-    const expected=-(Number(ret.total)||0), actual=net[k]||0;
+    const expected=-((Number(ret.total)||0)-(Number(ret.vatAmount)||0)), actual=net[k]||0; // صافي من الضريبة زي قيد المرتجع نفسه
     if((hasJ.has(k)||-expected>=0.01) && Math.abs(actual-expected)>=0.01) add({kind:'purReturn',id:ret.id,label:'مرتجع مشتريات #'+docNo(ret)+' ('+(ret.date||'')+')',actual,expected,fix:true,why:hasJ.has(k)?'قيد المرتجع مختلف عن إجماليه':'مفيش قيد للمرتجع'});
   });
   // قيود يتيمة (المستند أو الصنف اتحذف) وقيود من أنواع غريبة بتلمس المخزون
@@ -3195,7 +3289,7 @@ function _applyInventoryJournalFixes(autoOnly){
     if(x.kind==='purchase'){
       const pur=purchases.find(q=>q.id===x.id); if(!pur) return;
       removeJournalBySource('purchase',pur.id);
-      postJournal('purchase',pur.id,pur.date,'فاتورة مشتريات #'+docNo(pur),[{accountId:'inventory',debit:pur.total,credit:0},{accountId:'ap',debit:0,credit:pur.total}]); n++;
+      postJournal('purchase',pur.id,pur.date,'فاتورة مشتريات #'+docNo(pur), _purchaseJournalLines(pur)); n++;
     }else if(x.kind==='opening'){
       const pr=stock.find(q=>q.id===x.id); const om=movements.find(m=>m.productId===x.id && m.note==='رصيد افتتاحي');
       removeJournalBySource('stockOpening',x.id);
@@ -3206,7 +3300,7 @@ function _applyInventoryJournalFixes(autoOnly){
     }else if(x.kind==='purReturn'){
       const ret=purchaseReturns.find(q=>q.id===x.id); if(!ret) return;
       removeJournalBySource('purReturn',ret.id);
-      postJournal('purReturn',ret.id,ret.date,'مرتجع مشتريات #'+docNo(ret),[{accountId:'ap',debit:ret.total,credit:0},{accountId:'inventory',debit:0,credit:ret.total}]); n++;
+      postJournal('purReturn',ret.id,ret.date,'مرتجع مشتريات #'+docNo(ret), _purReturnJournalLines(ret)); n++;
     }else if(x.kind==='orphan'){
       removeJournalBySource(x.type,x.id); n++;
     }
@@ -3263,7 +3357,7 @@ function reconcileCogsJournals(){
   purchaseReturns.forEach(ret=>{
     removeJournalBySource('purReturnCogsAdj',ret.id);
     const avgCostTotal=byPurReturn.get(ret.id)||0;
-    const diff=avgCostTotal-(Number(ret.total)||0); // فرق بين القيمة بمتوسط التكلفة الحقيقي واللي اتقفل بيه فعلاً
+    const diff=avgCostTotal-((Number(ret.total)||0)-(Number(ret.vatAmount)||0)); // فرق بين القيمة بمتوسط التكلفة الحقيقي واللي اتقفل بيه فعلاً (صافي من الضريبة لو المرتجع عليه ضريبة)
     if(Math.abs(diff)<0.01) return;
     if(diff>0) postJournal('purReturnCogsAdj',ret.id,ret.date,'تسوية تكلفة مردود مشتريات #'+docNo(ret),
       [{accountId:'cogs',debit:diff,credit:0},{accountId:'inventory',debit:0,credit:diff}]);
@@ -3327,15 +3421,19 @@ function reconcileCogsJournals(){
     });
     const gap=netKnown-bookTotal;
     const exT=journalEntries.find(j=>j.sourceType==='inventoryTrueUp' && j.sourceId==='main');
-    if(Math.abs(gap)<0.01){ if(exT) removeJournalBySource('inventoryTrueUp','main'); }
+    if(Math.abs(gap)<0.01){ if(exT){ removeJournalBySource('inventoryTrueUp','main'); try{ logActivity('system','إلغاء تسوية مخزون تلقائية','','الفرق اللي كان سبب التسوية اختفى، فاتشالت التسوية التلقائية'); }catch(e){} } }
     else{
       const invSide=gap<0; const amt=Math.abs(gap);
       const same=exT && exT.lines.length===2 && exT.lines[0].accountId===(invSide?'inventory':'equity') && Math.abs((Number(exT.lines[0].debit)||0)+(Number(exT.lines[0].credit)||0)-amt)<0.005;
       if(!same){
         removeJournalBySource('inventoryTrueUp','main');
-        postJournal('inventoryTrueUp','main','2000-01-01','تسوية قيمة المخزون مع الدفاتر',
+        // التسوية لسه موجودة كشبكة أمان (من غيرها رقم مخزون الميزانية ممكن يختلف عن تقرير قيمة المخزون)،
+        // بس بقت ظاهرة: بتتأرخ بتاريخ اليوم بدل 2000-01-01، وبتتسجل في سجل النشاط، وبيظهر تنبيه بيها
+        // في الميزانية العمومية وميزان المراجعة — مفيش رقم بيتغير في حقوق الملكية من غير ما صاحب النشاط يعرف.
+        postJournal('inventoryTrueUp','main',today(),'تسوية تلقائية لقيمة المخزون مع الدفاتر (مقابل حقوق الملكية)',
           invSide?[{accountId:'inventory',debit:amt,credit:0},{accountId:'equity',debit:0,credit:amt}]
                  :[{accountId:'equity',debit:amt,credit:0},{accountId:'inventory',debit:0,credit:amt}]);
+        try{ logActivity('system','تسوية مخزون تلقائية','المخزون ↔ حقوق الملكية','فرق '+fmt(amt)+' ج اتسوّى تلقائيًا لمطابقة قيمة المخزون مع الدفاتر'); }catch(e){}
       }
     }
   }catch(e){ console.error('inventory true-up failed',e); }
@@ -3345,15 +3443,13 @@ function backfillReturnJournals(){
   let changed=false;
   returns.forEach(ret=>{
     if(!journalEntries.some(j=>j.sourceType==='return'&&j.sourceId===ret.id)){
-      postJournal('return',ret.id,ret.date,'مردود مبيعات #'+docNo(ret),
-        [{accountId:'sales',debit:ret.total,credit:0},{accountId:'ar',debit:0,credit:ret.total}]);
+      postJournal('return',ret.id,ret.date,'مردود مبيعات #'+docNo(ret), _returnJournalLines(ret));
       changed=true;
     }
   });
   purchaseReturns.forEach(ret=>{
     if(!journalEntries.some(j=>j.sourceType==='purReturn'&&j.sourceId===ret.id)){
-      postJournal('purReturn',ret.id,ret.date,'مردود مشتريات #'+docNo(ret),
-        [{accountId:'ap',debit:ret.total,credit:0},{accountId:'inventory',debit:0,credit:ret.total}]);
+      postJournal('purReturn',ret.id,ret.date,'مردود مشتريات #'+docNo(ret), _purReturnJournalLines(ret));
       changed=true;
     }
   });
@@ -3651,12 +3747,10 @@ function seedAccountingIfNeeded(){
              : [{accountId:'ap',debit:-amt,credit:0},{accountId:'equity',debit:0,credit:-amt}]);
   });
   invoices.forEach(inv=>{
-    postJournal('invoice',inv.id,inv.date,'فاتورة مبيعات #'+docNo(inv),
-      [{accountId:'ar',debit:inv.total,credit:0},{accountId:'sales',debit:0,credit:inv.total}]);
+    postJournal('invoice',inv.id,inv.date,'فاتورة مبيعات #'+docNo(inv), _invoiceJournalLines(inv));
   });
   purchases.forEach(pur=>{
-    postJournal('purchase',pur.id,pur.date,'فاتورة مشتريات #'+docNo(pur),
-      [{accountId:'inventory',debit:pur.total,credit:0},{accountId:'ap',debit:0,credit:pur.total}]);
+    postJournal('purchase',pur.id,pur.date,'فاتورة مشتريات #'+docNo(pur), _purchaseJournalLines(pur));
   });
   payments.forEach(p=>{
     if(p.isCheckAuto) return; // سجل تلقائي من شيك — قيده متسجل أصلًا من قيود الشيك
@@ -6812,6 +6906,17 @@ function openCompanyModal(){
       <input id="companyNameInput" type="text" placeholder="اسم الشركة / النشاط" value="${esc(companyProfile.name||'')}" class="cm-input" style="width:100%;padding:10px;border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:8px;margin-bottom:10px;box-sizing:border-box">
       <input id="companyPhoneInput" type="text" placeholder="رقم تليفون الشركة (اختياري)" value="${esc(companyProfile.phone||'')}" class="cm-input" style="width:100%;padding:10px;border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:8px;margin-bottom:10px;box-sizing:border-box;direction:ltr;text-align:right">
       <input id="companyTaxInput" type="text" placeholder="الرقم الضريبي (اختياري)" value="${esc(companyProfile.taxNumber||'')}" class="cm-input" style="width:100%;padding:10px;border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:8px;margin-bottom:10px;box-sizing:border-box;direction:ltr;text-align:right">
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--bg-f8f9f9,#F8F9F9);border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:8px;padding:10px 12px;margin-bottom:10px;cursor:pointer">
+        <span style="flex:1">
+          <span style="font-size:12.5px;color:var(--tx-333,#333)">🧾 تفعيل ضريبة القيمة المضافة (VAT)</span>
+          <span style="display:block;font-size:10.5px;color:var(--tx-aab7b8,#AAB7B8);margin-top:2px">اختياري بالكامل — لو فعّلتها، الضريبة بتتضاف فوق إجمالي الفواتير والمشتريات والمرتجعات الجديدة وبتترحّل لحسابات ضريبة منفصلة في دليل الحسابات. الفواتير والمستندات القديمة مش بتتأثر خالص، ولو لغيت التفعيل بعدين المستندات اللي اتعملت بالضريبة بتفضل بضريبتها زي ما هي.</span>
+        </span>
+        <input type="checkbox" id="companyVatEnabledInput" ${companyProfile.vatEnabled?'checked':''} style="width:20px;height:20px;cursor:pointer;flex-shrink:0">
+      </label>
+      <div style="margin-bottom:16px">
+        <div class="lbl" style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-bottom:4px">نسبة ضريبة القيمة المضافة %</div>
+        <input id="companyVatRateInput" type="number" min="0" max="100" step="any" value="${companyProfile.vatRate!=null?companyProfile.vatRate:14}" class="cm-input" style="width:100%;padding:10px;border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:8px;box-sizing:border-box">
+      </div>
       <div style="margin-bottom:16px">
         <div class="lbl" style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-bottom:4px">🕓 ميعاد بداية يوم العمل (لمحلات الشيفت المتأخر)</div>
         <select id="companyBizDayInput" class="cm-input" style="width:100%;padding:10px;border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:8px;box-sizing:border-box">
@@ -6881,10 +6986,12 @@ function saveCompanyProfile(){
   const taxNumber=document.getElementById('companyTaxInput').value.trim();
   const businessDayStartHour=Number(document.getElementById('companyBizDayInput')?.value)||0;
   const posModeEnabled=document.getElementById('companyPosModeInput')?.checked||false;
+  const vatEnabled=document.getElementById('companyVatEnabledInput')?.checked||false;
+  const vatRate=Math.min(100,Math.max(0,Number(document.getElementById('companyVatRateInput')?.value)||0));
   const subWarehouseEnabled=document.getElementById('companySubWarehouseInput')?.checked||false;
   // ملحوظة: بنعمل spread على companyProfile الحالي قبل الكتابة فوقه، عشان أي حقل
   // إضافي (زي businessType) اتحفظ قبل كده متتمسحش لما المستخدم يحفظ اسم/تليفون/شعار بس
-  companyProfile={...companyProfile, name, phone, taxNumber, businessDayStartHour, posModeEnabled, subWarehouseEnabled, logo:_tempLogoDataUrl||''};
+  companyProfile={...companyProfile, name, phone, taxNumber, businessDayStartHour, posModeEnabled, subWarehouseEnabled, vatEnabled, vatRate, logo:_tempLogoDataUrl||''};
   persistCompanyProfile();
   document.getElementById('companyModal').remove();
   renderCompanyBar();
@@ -8420,7 +8527,9 @@ function renderInvoices(){
   if(invOvMode==='amt') invOverallDiscount=subtotal>0?Math.min(100,(Number(invOvAmt)||0)/subtotal*100):0; // نسبة الخصم بتتحسب من المبلغ النقدي
   const invDiscPct=Number(invOverallDiscount)||0;
   const invDiscAmount=invOvMode==='amt'?(Number(invOvAmt)||0):subtotal*invDiscPct/100;
-  const total=docTotalCalc(subtotal,invDiscPct,invOvMode,invOvAmt,invLines);
+  const netTotal=docTotalCalc(subtotal,invDiscPct,invOvMode,invOvAmt,invLines);
+  const vatAmount=_docVatAmount(netTotal, editingInv||null);
+  const total=_round2(netTotal+vatAmount);
   // خانة "سداد دفعة أولى" اختياري لفواتير الآجل بس — بتظهر بدل بوكس الكاش، وبتوضّح للمستخدم قد إيه هيتسدد فورًا وقد إيه هيفضل مديونية
   const invDownPaymentNum=Number(invDownPayment)||0;
   const invDownPaymentBoxHtml = invIsCash ? '' : `
@@ -8463,7 +8572,7 @@ function renderInvoices(){
         ${invIsCash?`<div class="bonus-box" style="background:var(--bg-eafaf1,#EAFAF1);color:var(--tx-1e8449,#1E8449)">✅ هيتسجل سداد فوري تلقائيًا بمبلغ ${fmt(total)} ج فور حفظ الفاتورة، وهتظهر في كشف الحساب كفاتورة كاش متسددة في نفس اللحظة.</div>`:invDownPaymentBoxHtml}
         <div class="divider"></div>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div><div style="font-weight:bold;font-size:16px;color:var(--tx-1a5276,#1A5276)">الإجمالي: ${fmt(total)} جنيه</div><div style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-top:2px">📦 عدد الأصناف: <b>${invItemsCount}</b>${invDupCount>0?` <span style="color:var(--tx-9c640c,#9C640C);font-weight:bold">• 🔁 ${invDupCount} ${invDupCount===1?'صنف متكرر':'أصناف متكررة'}</span>`:''}</div></div>
+          ${vatAmount>0?`<div style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-bottom:2px">قبل الضريبة: ${fmt(netTotal)} ج + ضريبة قيمة مضافة (${_docVatRate(editingInv||null)}%): ${fmt(vatAmount)} ج</div>`:''}<div><div style="font-weight:bold;font-size:16px;color:var(--tx-1a5276,#1A5276)">الإجمالي: ${fmt(total)} جنيه</div><div style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-top:2px">📦 عدد الأصناف: <b>${invItemsCount}</b>${invDupCount>0?` <span style="color:var(--tx-9c640c,#9C640C);font-weight:bold">• 🔁 ${invDupCount} ${invDupCount===1?'صنف متكرر':'أصناف متكررة'}</span>`:''}</div></div>
           <div class="btn-row">
             <button class="btn ${editingInv?'orange':'green'}" onclick="saveInvoice()">${editingInv?'✓ حفظ التعديل':'✓ حفظ الفاتورة'}</button>
             ${!editingInv?`<button class="btn-outline" style="border-color:#D68910;color:var(--tx-d68910,#D68910)" onclick="holdCurrentInvoice()">⏸️ علّق الفاتورة</button>`:''}
@@ -8762,7 +8871,9 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo=''){
     return s+(Number(l.qty)*afterDiscount);
   },0);
   const overallDiscount=Number(invOverallDiscount)||0;
-  const total=docTotalCalc(subtotal,overallDiscount,invOvMode,invOvAmt,invLines);
+  const netTotal=docTotalCalc(subtotal,overallDiscount,invOvMode,invOvAmt,invLines);
+  const vatAmount=_docVatAmount(netTotal, removedInv);
+  const total=_round2(netTotal+vatAmount); // الإجمالي المستحق على العميل شامل الضريبة (ومن غير ضريبة مفعّلة بيساوي الصافي بالظبط زي قبل كده)
   // التحقق من سداد الدفعة الأولى (لو الفاتورة آجل): مينفعش تكون سالبة ولا أكبر من إجمالي الفاتورة
   const downPay=Number(downPayment)||0;
   if(!isCash && downPay>0){
@@ -8777,13 +8888,13 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo=''){
   // لو كان في سداد فوري تلقائي مرتبط بالفاتورة دي من قبل (حالة تعديل فاتورة كاش أو فاتورة آجل بدفعة أولى)، بنشيله الأول وهنعيد إنشاؤه لو لسه مطلوب
   const oldAutoPay = payments.find(p=>p.invoiceId===invId && (p.isCashAuto||p.isDownPaymentAuto));
   if(oldAutoPay){ recordDeletion('payments',oldAutoPay.id); payments=payments.filter(p=>p.id!==oldAutoPay.id); removeJournalBySource('payment', oldAutoPay.id); }
-  const inv={id:invId,number:invNumber,..._scSeriesField(removedInv),..._devField(removedInv),clientId,date,lines:invLines.map(l=>_cleanLineDisc({...l,qty:Number(l.qty),price:Number(l.price),discount:Number(l.discount||0),bonus:Number(l.bonus||0)})),subtotal,overallDiscount,...(invOvMode==='amt'?{overallDiscountMode:'amt',overallDiscountAmt:Number(invOvAmt)||0}:{}),total,isCash,createdAt,...bkField(bookNo),...mobDocFields(_mobIC,_mobID,_mobIP),createdBy:removedInv?removedInv.createdBy:(isRestrictedRole()?currentRole:undefined)};
+  const inv={id:invId,number:invNumber,..._scSeriesField(removedInv),..._devField(removedInv),clientId,date,lines:invLines.map(l=>_cleanLineDisc({...l,qty:Number(l.qty),price:Number(l.price),discount:Number(l.discount||0),bonus:Number(l.bonus||0)})),subtotal,overallDiscount,...(invOvMode==='amt'?{overallDiscountMode:'amt',overallDiscountAmt:Number(invOvAmt)||0}:{}),...(vatAmount>0?{vatAmount,vatRate:_docVatRate(removedInv)}:{}),total,isCash,createdAt,...bkField(bookNo),...mobDocFields(_mobIC,_mobID,_mobIP),createdBy:removedInv?removedInv.createdBy:(isRestrictedRole()?currentRole:undefined)};
   invoices.push(inv);
   if(removedInv){
     logActivity('edit','فاتورة مبيعات','#'+docNo(inv),(clients.find(c=>c.id===clientId)?.name||'')+' • '+fmt(total)+' ج');
   }
   removeJournalBySource('invoice', inv.id);
-  postJournal('invoice', inv.id, date, 'فاتورة مبيعات #'+docNo(inv), [{accountId:'ar',debit:total,credit:0},{accountId:'sales',debit:0,credit:total},...mobJournalLines(_mobIC,_mobID)]);
+  postJournal('invoice', inv.id, date, 'فاتورة مبيعات #'+docNo(inv), [..._invoiceJournalLines(inv),...mobJournalLines(_mobIC,_mobID)]);
   mobAddCommMovement(inv.id,date,'ف.مبيعات #'+docNo(inv),_mobIP,_mobIC);
   reconcileCogsJournals(); // بيحسب ويرحّل تكلفة البضاعة المباعة لكل الفواتير (بما فيها دي) بمتوسط التكلفة الصحيح وقت كل عملية بيع — بدل حساب مكرر هنا كان ممكن يختلف عن نتيجة إعادة التسوية
   // خصم الكمية الفعلية + البونص من المخزن — دايمًا بالوحدة الأساسية للصنف حتى لو السطر اتباع بوحدة تجزئة
@@ -9023,7 +9134,8 @@ async function printInvoice(invId){
       ${inv.isCash?`<div><strong>نوع الفاتورة:</strong> 💵 كاش — مسددة بالكامل</div>`:''}
     </div>
     <table><thead><tr><th>المنتج</th><th>الوحدة</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>
-    ${inv.overallDiscount>0?`<div class="doc-info"><div>الإجمالي قبل الخصم: ${fmt(inv.subtotal)} جنيه</div><div>خصم ${ovDiscTxt(inv)} على الفاتورة: -${fmt(inv.subtotal-inv.total)} جنيه</div></div>`:''}
+    ${inv.overallDiscount>0?`<div class="doc-info"><div>الإجمالي قبل الخصم: ${fmt(inv.subtotal)} جنيه</div><div>خصم ${ovDiscTxt(inv)} على الفاتورة: -${fmt(inv.subtotal-(inv.total-(Number(inv.vatAmount)||0)))} جنيه</div></div>`:''}
+    ${(Number(inv.vatAmount)||0)>0?`<div class="doc-info"><div>الإجمالي قبل الضريبة: ${fmt(inv.total-inv.vatAmount)} جنيه</div><div>ضريبة القيمة المضافة (${inv.vatRate||''}%): ${fmt(inv.vatAmount)} جنيه</div></div>`:''}
     <div class="doc-total">الإجمالي: ${fmt(inv.total)} جنيه</div>
     ${invoiceBalanceBoxHtml(inv)}
     <div class="doc-signature"><div class="lbl">المستلم</div><div class="line"></div></div>`;
@@ -9555,7 +9667,10 @@ function renderReturns(){
     </div>`;
   }).join('');
 
-  const total=retLines.reduce((s,l)=>s+(Number(l.qty)*Number(l.price)),0);
+  const netTotal=retLines.reduce((s,l)=>s+(Number(l.qty)*Number(l.price)),0);
+  const _srcInvForVatF=(typeof retInvoiceIds!=='undefined'&&retInvoiceIds&&retInvoiceIds.length)?invoices.find(i=>i.id===retInvoiceIds[0]):null;
+  const vatAmount=_docVatAmount(netTotal, _editingRet||_srcInvForVatF);
+  const total=_round2(netTotal+vatAmount);
 
   document.getElementById('tab-returns').innerHTML=`
     ${showRetForm?`
@@ -9606,7 +9721,7 @@ function renderReturns(){
         ${retIsCashRefund?`<div class="bonus-box" style="background:var(--bg-fdedec,#FDEDEC);color:var(--tx-c0392b,#C0392B)">✅ هيتسجل صرف فوري بمبلغ ${fmt(total)} ج من الخزنة فور حفظ المرتجع (هيظهر "صادر" في الخزنة)، وهيترحّل في كشف الحساب كمردود متسدد كاش.</div>`:''}
         <div class="divider"></div>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div style="font-weight:bold;font-size:16px;color:var(--tx-1e8449,#1E8449)">إجمالي المرتجع: ${fmt(total)} جنيه</div>
+          ${vatAmount>0?`<div style="font-size:12px;color:var(--tx-717d7e,#717D7E)">شامل ضريبة قيمة مضافة ${fmt(vatAmount)} ج</div>`:''}<div style="font-weight:bold;font-size:16px;color:var(--tx-1e8449,#1E8449)">إجمالي المرتجع: ${fmt(total)} جنيه</div>
           <div class="btn-row">
             <button class="btn ${_editingRet?'orange':'green'}" onclick="saveReturn()">${_editingRet?'✓ حفظ التعديل':'✓ حفظ المرتجع'}</button>
             <button class="btn-outline" onclick="showRetForm=false;editReturnId=null;retLegacyEdit=false;_mobState.ret={c:'',d:''};renderReturns()">إلغاء</button>
@@ -9768,7 +9883,10 @@ function saveReturn(){
       removeJournalBySource('returnRefund',_oldRet.id);
     }
     const cashRefund=document.getElementById('ret_is_cash')?.checked||false;
-    const total=retLines.reduce((s,l)=>s+(Number(l.qty)*Number(l.price)),0);
+    const netTotal=retLines.reduce((s,l)=>s+(Number(l.qty)*Number(l.price)),0);
+    const _srcInvForVat=(typeof retInvoiceIds!=='undefined'&&retInvoiceIds&&retInvoiceIds.length)?invoices.find(i=>i.id===retInvoiceIds[0]):null;
+    const vatAmount=_docVatAmount(netTotal, _oldRet||_srcInvForVat); // ضريبة المردود بنفس نسبة الفاتورة الأصلية (أو المردود نفسه عند التعديل)
+    const total=_round2(netTotal+vatAmount);
     // توزيع كل سطر على الفواتير الأصلية اللي اترجع منها (الأقدم أولًا) — بيتخزن على السطر عشان رصيد "المتاح للإرجاع" لكل فاتورة يفضل دقيق
     const _comp=(useInvoiceLink&&retInvoiceIds.length)?retComputeAllocations():null;
     const _retSavedLines=retLines.map((l,i)=>{
@@ -9780,12 +9898,12 @@ function saveReturn(){
     const _usedInvIds=[];
     _retSavedLines.forEach(l=>(l.alloc||[]).forEach(a=>{ if(!_usedInvIds.includes(a.invoiceId)) _usedInvIds.push(a.invoiceId); }));
     const _retInvIds=_usedInvIds.length?_usedInvIds:(useInvoiceLink?[...retInvoiceIds]:[]);
-    const ret={id:_oldRet?_oldRet.id:uid(),number:_oldRet?_oldRet.number:nextDocNumber(returns,'return'),..._scSeriesField(_oldRet),..._devField(_oldRet),clientId,invoiceId:_retInvIds[0],invoiceIds:_retInvIds.length?_retInvIds:undefined,date,lines:_retSavedLines,total,cashRefund,...bkField(bookNo),...mobDocFields(_mobState.ret.c,_mobState.ret.d,_mobRP),createdAt:_oldRet?_oldRet.createdAt:new Date().toISOString()};
+    const ret={id:_oldRet?_oldRet.id:uid(),number:_oldRet?_oldRet.number:nextDocNumber(returns,'return'),..._scSeriesField(_oldRet),..._devField(_oldRet),clientId,invoiceId:_retInvIds[0],invoiceIds:_retInvIds.length?_retInvIds:undefined,date,lines:_retSavedLines,...(vatAmount>0?{vatAmount,vatRate:_docVatRate(_oldRet||_srcInvForVat)}:{}),total,cashRefund,...bkField(bookNo),...mobDocFields(_mobState.ret.c,_mobState.ret.d,_mobRP),createdAt:_oldRet?_oldRet.createdAt:new Date().toISOString()};
     if(_oldRet){ if(_oldRet.createdBy) ret.createdBy=_oldRet.createdBy; logActivity('edit','مردود مبيعات','#'+docNo(ret),(clients.find(c=>c.id===clientId)?.name||'')+' • '+fmt(total)+' ج'); }
     else if(isRestrictedRole()) ret.createdBy=currentRole;
     returns.push(ret);
     postJournal('return',ret.id,date,'مردود مبيعات #'+docNo(ret),
-      [{accountId:'sales',debit:total,credit:0},{accountId:'ar',debit:0,credit:total},...mobJournalLines(_mobState.ret.c,_mobState.ret.d)]);
+      [..._returnJournalLines(ret),...mobJournalLines(_mobState.ret.c,_mobState.ret.d)]);
     mobAddCommMovement(ret.id,date,'مردود مبيعات #'+docNo(ret),_mobRP,_mobState.ret.c);
     reconcileCogsJournals(); // بيحسب ويرحّل تكلفة المرتجع ده (وأي فاتورة تانية ممكن تتأثر) بمتوسط التكلفة الصحيح وقتها
     // مردود نقدي: بيترد للعميل كاش فورًا من الخزنة — قيد عكسي لتحصيل نقدي (Dr العملاء / Cr الخزنة)، بنفس منطق فاتورة الكاش بالظبط بس معكوس
@@ -13889,18 +14007,21 @@ function renderTrialBalanceHtml(toVal){
     </table></div>
     <div style="font-size:11px;color:${Math.abs(totalDebit-totalCredit)<0.01?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'};margin-top:6px">
       ${Math.abs(totalDebit-totalCredit)<0.01?'✓ الميزان متوازن (مدين = دائن)':'⚠ في فرق بين المدين والدائن — يُرجى المراجعة'}
-    </div>`;
+    </div>
+    ${_invTrueUpNoteHtml(toVal)}`;
 }
 
 function renderIncomeStatementHtml(fromVal,toVal){
   if(chartOfAccounts.length===0) return '<div class="empty">لسه مفيش بيانات محاسبية مسجّلة</div>';
-  const sales=accountPeriodMovement('sales',fromVal,toVal).credit;
-  const cogs=accountPeriodMovement('cogs',fromVal,toVal).debit;
+  // صافي موقّع (مش جهة واحدة بس): لو مرتجعات الفترة أكبر من مبيعاتها، الإيراد بيظهر سالب زي ما هو حقيقي بدل ما يتصفّر ويضخّم الربح
+  const _pmv=(a,rev)=>{const m=accountPeriodMovement(a,fromVal,toVal); return rev?(m.totalCredit-m.totalDebit):(m.totalDebit-m.totalCredit);};
+  const sales=_pmv('sales',true);
+  const cogs=_pmv('cogs');
   const grossProfit=sales-cogs;
-  const directCost=accountPeriodMovement('directcost',fromVal,toVal).debit;
-  const opex=accountPeriodMovement('opex',fromVal,toVal).debit;
-  const discountAllowed=accountPeriodMovement('discountAllowed',fromVal,toVal).debit;
-  const discountEarned=accountPeriodMovement('discountEarned',fromVal,toVal).credit;
+  const directCost=_pmv('directcost');
+  const opex=_pmv('opex');
+  const discountAllowed=_pmv('discountAllowed');
+  const discountEarned=_pmv('discountEarned',true);
   const netProfit=grossProfit-directCost-opex-discountAllowed+discountEarned;
   const row=(label,val,opts={})=>`<div style="display:flex;justify-content:space-between;padding:6px 0;${opts.bold?'font-weight:bold;':''}${opts.border?'border-top:1px solid var(--bd-d5d8dc,#D5D8DC);margin-top:4px;padding-top:8px;':''}">
     <div style="${opts.color?`color:${opts.color}`:''}">${label}</div><div style="${opts.color?`color:${opts.color}`:''}">${fmt(val)} ج</div>
@@ -13927,13 +14048,15 @@ function renderIncomeStatementHtml(fromVal,toVal){
 function renderNetProfitReportHtml(fromVal,toVal){
   if(chartOfAccounts.length===0) return '<div class="empty">لسه مفيش بيانات محاسبية مسجّلة</div>';
   // صافي المبيعات: حساب المبيعات بيتسجل عليه الفواتير دائن والمردودات مدين، فالصافي هنا بعد خصم المرتجعات
-  const netSales=accountPeriodMovement('sales',fromVal,toVal).credit;
-  const cogs=accountPeriodMovement('cogs',fromVal,toVal).debit;
+  // صافي موقّع زي قائمة الدخل بالظبط (نفس المنطق ونفس الأرقام)
+  const _pmv=(a,rev)=>{const m=accountPeriodMovement(a,fromVal,toVal); return rev?(m.totalCredit-m.totalDebit):(m.totalDebit-m.totalCredit);};
+  const netSales=_pmv('sales',true);
+  const cogs=_pmv('cogs');
   const grossProfit=netSales-cogs;
-  const directCost=accountPeriodMovement('directcost',fromVal,toVal).debit;
-  const opex=accountPeriodMovement('opex',fromVal,toVal).debit;
-  const discountAllowed=accountPeriodMovement('discountAllowed',fromVal,toVal).debit;
-  const discountEarned=accountPeriodMovement('discountEarned',fromVal,toVal).credit;
+  const directCost=_pmv('directcost');
+  const opex=_pmv('opex');
+  const discountAllowed=_pmv('discountAllowed');
+  const discountEarned=_pmv('discountEarned',true);
   // إجمالي المصروفات = التشغيلية + التكلفة المباشرة + الخصم المسموح به (نفس تجميع قائمة الدخل)
   const totalExpenses=directCost+opex+discountAllowed;
   const netProfit=grossProfit-totalExpenses+discountEarned;
@@ -13952,22 +14075,36 @@ function renderNetProfitReportHtml(fromVal,toVal){
     <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 إجمالي المصروفات بيشمل المصاريف التشغيلية والتكلفة المباشرة والخصم المسموح به للعملاء. إيرادات المبيعات = إجمالي الفواتير قبل خصم المرتجعات، وصافي المبيعات بعد خصم المرتجعات، وتكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف.</div>`;
 }
 
+// تنبيه ظاهر لو فيه قيد تسوية مخزون تلقائي (inventoryTrueUp) — عشان التسوية دي تبقى معلومة لصاحب
+// النشاط مش مدفونة في حقوق الملكية بصمت. بيرجع '' لو مفيش تسوية لحد التاريخ المطلوب.
+function _invTrueUpNoteHtml(toVal){
+  const t=journalEntries.find(j=>j.sourceType==='inventoryTrueUp'&&(!toVal||j.date<=toVal));
+  if(!t) return '';
+  const amt=(t.lines||[]).reduce((s,l)=>s+(Number(l.debit)||0),0);
+  return `<div style="font-size:11px;color:var(--tx-d68910,#D68910);margin-top:6px">⚠️ توجد تسوية مخزون تلقائية بقيمة ${fmt(amt)} ج مقابل حقوق الملكية — سجّلها البرنامج تلقائيًا لمطابقة قيمة المخزون مع الدفاتر (بتاريخ ${t.date}، والتفاصيل في سجل النشاط)</div>`;
+}
+
 function renderBalanceSheetHtml(toVal){
   if(chartOfAccounts.length===0) return '<div class="empty">لسه مفيش بيانات محاسبية مسجّلة</div>';
   const _csB=accountBalance('cash',toVal); const cash=_csB.debit-_csB.credit; // صافي مش مدين بس — عشان الخزنة السالبة تظهر بالسالب مش صفر
   const _bkB=accountBalance('bank',toVal); const bank=_bkB.debit-_bkB.credit; // نفس المنطق للبنك
   const _wlB=accountBalance('wallet',toVal); const wallet=_wlB.debit-_wlB.credit; // فودافون كاش (بيظهر في الميزانية بس لو فيه رصيد، عشان باقي العملاء يفضل شكل ميزانيتهم زي ما هو)
-  const ar=accountBalance('ar',toVal).debit;
-  const notesReceivable=accountBalance('notesReceivable',toVal).debit;
-  const inventory=accountBalance('inventory',toVal).debit;
+  // أرصدة موقّعة (مش جهة واحدة بس): أي حساب رصيده الصافي في الجهة المعاكسة لطبيعته بيظهر في الجانب الصح
+  // من الميزانية بدل ما يختفي ويعمل "فرق" وهمي (مثال: عميل دفع أكتر من المستحق عليه = التزام علينا مش صفر)
+  const _sgn=(id,rev)=>{const b=accountBalance(id,toVal); return rev?(b.totalCredit-b.totalDebit):(b.totalDebit-b.totalCredit);};
+  const arNet=_sgn('ar'); const ar=arNet>=0?arNet:0; const arCredit=arNet<0?-arNet:0;
+  const nrNet=_sgn('notesReceivable'); const notesReceivable=nrNet>=0?nrNet:0; const nrCredit=nrNet<0?-nrNet:0;
+  const invNet=_sgn('inventory'); const inventory=invNet>=0?invNet:0; const invCredit=invNet<0?-invNet:0;
   const _scB=accountBalance('subcash',toVal); const subcash=_scB.debit-_scB.credit; // الخزنة الفرعية (بتظهر في الميزانية بس لو فيها رصيد)
-  const totalAssets=cash+bank+wallet+subcash+ar+notesReceivable+inventory;
-  const ap=accountBalance('ap',toVal).credit;
-  const notesPayable=accountBalance('notesPayable',toVal).credit;
-  const netIncomeToDate=accountBalance('sales',toVal).credit-accountBalance('cogs',toVal).debit-accountBalance('directcost',toVal).debit-accountBalance('opex',toVal).debit-accountBalance('discountAllowed',toVal).debit+accountBalance('discountEarned',toVal).credit;
+  const apNet=_sgn('ap',true); const ap=apNet>=0?apNet:0; const apDebit=apNet<0?-apNet:0;
+  const npNet=_sgn('notesPayable',true); const notesPayable=npNet>=0?npNet:0; const npDebit=npNet<0?-npNet:0;
+  const viNet=getAccount('vatInput')?_sgn('vatInput'):0; const vatInAsset=viNet>=0?viNet:0; const vatInLiab=viNet<0?-viNet:0;
+  const voNet=getAccount('vatOutput')?_sgn('vatOutput',true):0; const vatOutLiab=voNet>=0?voNet:0; const vatOutAsset=voNet<0?-voNet:0;
+  const totalAssets=cash+bank+wallet+subcash+ar+notesReceivable+inventory+apDebit+npDebit+vatInAsset+vatOutAsset;
+  const netIncomeToDate=_sgn('sales',true)-_sgn('cogs')-_sgn('directcost')-_sgn('opex')-_sgn('discountAllowed')+_sgn('discountEarned',true);
   const eqBal=accountBalance('equity',toVal);
   const equity=(eqBal.totalCredit-eqBal.totalDebit)+netIncomeToDate;
-  const totalLiabEquity=ap+notesPayable+equity;
+  const totalLiabEquity=ap+notesPayable+arCredit+nrCredit+invCredit+vatInLiab+vatOutLiab+equity;
   const row=(label,val,opts={})=>`<div style="display:flex;justify-content:space-between;padding:5px 0;${opts.bold?'font-weight:bold;border-top:1px solid var(--bd-d5d8dc,#D5D8DC);margin-top:4px;padding-top:8px;':''}">
     <div>${label}</div><div>${fmt(val)} ج</div>
   </div>`;
@@ -13981,15 +14118,25 @@ function renderBalanceSheetHtml(toVal){
     ${row('العملاء', ar)}
     ${row('أوراق القبض', notesReceivable)}
     ${row('المخزون', inventory)}
+    ${apDebit>0.004?row('أرصدة مدينة للموردين (دفعات مقدمة)', apDebit):''}
+    ${npDebit>0.004?row('أوراق دفع مدينة', npDebit):''}
+    ${vatInAsset>0.004?row('ضريبة قيمة مضافة — مدخلات قابلة للاسترداد', vatInAsset):''}
+    ${vatOutAsset>0.004?row('ضريبة قيمة مضافة — رصيد مدين', vatOutAsset):''}
     ${row('إجمالي الأصول', totalAssets, {bold:true})}
     <div style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin:12px 0 4px">الخصوم وحقوق الملكية</div>
     ${row('الموردون', ap)}
     ${row('أوراق الدفع', notesPayable)}
+    ${arCredit>0.004?row('أرصدة دائنة للعملاء (سداد زائد / مرتجعات)', arCredit):''}
+    ${nrCredit>0.004?row('أوراق قبض دائنة', nrCredit):''}
+    ${invCredit>0.004?row('رصيد مخزون دائن', invCredit):''}
+    ${vatOutLiab>0.004?row('ضريبة قيمة مضافة مستحقة', vatOutLiab):''}
+    ${vatInLiab>0.004?row('ضريبة قيمة مضافة — مدخلات مدينة', vatInLiab):''}
     ${row('حقوق الملكية (شامل صافي الربح المتراكم)', equity)}
     ${row('إجمالي الخصوم وحقوق الملكية', totalLiabEquity, {bold:true})}
     <div style="font-size:11px;color:${Math.abs(totalAssets-totalLiabEquity)<0.01?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'};margin-top:8px">
       ${Math.abs(totalAssets-totalLiabEquity)<0.01?'✓ الميزانية متوازنة (الأصول = الخصوم + حقوق الملكية)':'⚠ في فرق — يُرجى المراجعة'}
-    </div>`;
+    </div>
+    ${_invTrueUpNoteHtml(toVal)}`;
 }
 
 // مجموعة "التقارير المتقدمة" — نفس التقارير المالية الحقيقية اللي فوق (ميزان مراجعة/قائمة دخل/
@@ -14472,7 +14619,9 @@ function renderPurchases(){
     if(purOvMode==='amt') purOverallDiscount=purSubtotal>0?Math.min(100,(Number(purOvAmt)||0)/purSubtotal*100):0; // نسبة الخصم بتتحسب من المبلغ النقدي
     const purDiscPct=Number(purOverallDiscount)||0;
     const purDiscAmount=purOvMode==='amt'?(Number(purOvAmt)||0):purSubtotal*purDiscPct/100;
-    const purTotal=docTotalCalc(purSubtotal,purDiscPct,purOvMode,purOvAmt,purchaseLines);
+    const purNetTotal=docTotalCalc(purSubtotal,purDiscPct,purOvMode,purOvAmt,purchaseLines);
+    const purVatAmount=_docVatAmount(purNetTotal, editingPur||null);
+    const purTotal=_round2(purNetTotal+purVatAmount);
     // خانة "سداد دفعة أولى" اختياري لفواتير المشتريات الآجلة بس — بتظهر بدل بوكس الكاش، ونفس فكرة invDownPaymentBoxHtml بالظبط
     const purDownPaymentNum=Number(purDownPayment)||0;
     const purDownPaymentBoxHtml = purIsCash ? '' : `
@@ -14512,7 +14661,7 @@ function renderPurchases(){
         ${purIsCash?`<div class="bonus-box" style="background:var(--bg-eafaf1,#EAFAF1);color:var(--tx-1e8449,#1E8449)">✅ هيتسجل سداد فوري تلقائيًا بمبلغ ${fmt(purTotal)} ج للمورد فور حفظ الفاتورة، وهتظهر في كشف حساب المورد كفاتورة كاش متسددة في نفس اللحظة.</div>`:purDownPaymentBoxHtml}
         <div class="divider"></div>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div><div style="font-weight:bold;font-size:16px;color:var(--tx-1a5276,#1A5276)">الإجمالي: ${fmt(purTotal)} جنيه</div><div style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-top:2px">📦 عدد الأصناف: <b>${purItemsCount}</b>${purDupCount>0?` <span style="color:var(--tx-9c640c,#9C640C);font-weight:bold">• 🔁 ${purDupCount} ${purDupCount===1?'صنف متكرر':'أصناف متكررة'}</span>`:''}</div></div>
+          ${purVatAmount>0?`<div style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-bottom:2px">قبل الضريبة: ${fmt(purNetTotal)} ج + ضريبة قيمة مضافة (${_docVatRate(editingPur||null)}%): ${fmt(purVatAmount)} ج</div>`:''}<div><div style="font-weight:bold;font-size:16px;color:var(--tx-1a5276,#1A5276)">الإجمالي: ${fmt(purTotal)} جنيه</div><div style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-top:2px">📦 عدد الأصناف: <b>${purItemsCount}</b>${purDupCount>0?` <span style="color:var(--tx-9c640c,#9C640C);font-weight:bold">• 🔁 ${purDupCount} ${purDupCount===1?'صنف متكرر':'أصناف متكررة'}</span>`:''}</div></div>
           <div class="btn-row">
             <button class="btn ${editingPur?'orange':'green'}" onclick="savePurchase()">${editingPur?'✓ حفظ التعديل':'✓ حفظ الفاتورة'}</button>
             ${!editingPur?`<button class="btn-outline" style="border-color:#D68910;color:var(--tx-d68910,#D68910)" onclick="holdCurrentPurchase()">⏸️ علّق الفاتورة</button>`:''}
@@ -15246,7 +15395,9 @@ function savePurchase(){
     return s+(Number(l.qty)*afterDiscount);
   },0);
   const overallDiscount=Number(purOverallDiscount)||0;
-  const total=docTotalCalc(subtotal,overallDiscount,purOvMode,purOvAmt,purchaseLines);
+  const netTotal=docTotalCalc(subtotal,overallDiscount,purOvMode,purOvAmt,purchaseLines);
+  const vatAmount=_docVatAmount(netTotal, editPurchaseId?purchases.find(p=>p.id===editPurchaseId):null);
+  const total=_round2(netTotal+vatAmount); // الإجمالي المستحق للمورد شامل الضريبة (ومن غير ضريبة مفعّلة بيساوي الصافي بالظبط زي قبل كده)
   // التحقق من سداد الدفعة الأولى (لو الفاتورة آجل): مينفعش تكون سالبة ولا أكبر من إجمالي فاتورة المشتريات
   const downPay=Number(downPayment)||0;
   if(!isCash && downPay>0){
@@ -15268,13 +15419,13 @@ function savePurchase(){
   // لو كان في سداد فوري تلقائي مرتبط بالفاتورة دي من قبل (حالة تعديل فاتورة مشتريات كاش أو آجل بدفعة أولى)، بنشيله الأول وهنعيد إنشاؤه لو لسه مطلوب
   const oldAutoPay = supplierPayments.find(p=>p.purchaseId===purId && (p.isCashAuto||p.isDownPaymentAuto));
   if(oldAutoPay){ recordDeletion('supplierPayments',oldAutoPay.id); supplierPayments=supplierPayments.filter(p=>p.id!==oldAutoPay.id); removeJournalBySource('supplierPayment', oldAutoPay.id); }
-  const pur={id:purId,number:purNum,..._scSeriesField(removedPur),..._devField(removedPur),supplierId,date,lines:purchaseLines.map(l=>_cleanLineDisc({...l,qty:Number(l.qty),price:Number(l.price),discount:Number(l.discount||0),bonus:Number(l.bonus||0)})),subtotal,overallDiscount,...(purOvMode==='amt'?{overallDiscountMode:'amt',overallDiscountAmt:Number(purOvAmt)||0}:{}),total,isCash,createdAt,...bkField(bookNo)};
+  const pur={id:purId,number:purNum,..._scSeriesField(removedPur),..._devField(removedPur),supplierId,date,lines:purchaseLines.map(l=>_cleanLineDisc({...l,qty:Number(l.qty),price:Number(l.price),discount:Number(l.discount||0),bonus:Number(l.bonus||0)})),subtotal,overallDiscount,...(purOvMode==='amt'?{overallDiscountMode:'amt',overallDiscountAmt:Number(purOvAmt)||0}:{}),...(vatAmount>0?{vatAmount,vatRate:_docVatRate(editPurchaseId?purchases.find(p=>p.id===editPurchaseId):null)}:{}),total,isCash,createdAt,...bkField(bookNo)};
   purchases.push(pur);
   if(removedPur){
     logActivity('edit','فاتورة مشتريات','#'+docNo(pur),(suppliers.find(s=>s.id===supplierId)?.name||'')+' • '+fmt(total)+' ج');
   }
   removeJournalBySource('purchase', pur.id);
-  postJournal('purchase', pur.id, date, 'فاتورة مشتريات #'+docNo(pur), [{accountId:'inventory',debit:total,credit:0},{accountId:'ap',debit:0,credit:total}]);
+  postJournal('purchase', pur.id, date, 'فاتورة مشتريات #'+docNo(pur), _purchaseJournalLines(pur));
   reconcileCogsJournals(); // زي فاتورة المبيعات بالظبط: سعر/تاريخ الشراء بيغيّر متوسط التكلفة، فلازم تكلفة المبيعات المترحّلة تتسوّى فورًا عشان مخزون الميزانية يطابق التقرير
   // تحديث المخزن — الكمية المشتراة + كمية البونص من المورد (بتضاف للمخزن من غير حساب في التكلفة)
   purchaseLines.forEach(l=>{
@@ -15505,7 +15656,8 @@ async function printPurchase(purId){
       ${pur.isCash?`<div><strong>نوع الفاتورة:</strong> 💵 كاش — مسددة بالكامل</div>`:''}
     </div>
     <table><thead><tr><th>المنتج</th><th>الوحدة</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>
-    ${pur.overallDiscount>0?`<div class="doc-info"><div>الإجمالي قبل الخصم: ${fmt(pur.subtotal)} جنيه</div><div>خصم ${ovDiscTxt(pur)} على الفاتورة: -${fmt(pur.subtotal-pur.total)} جنيه</div></div>`:''}
+    ${pur.overallDiscount>0?`<div class="doc-info"><div>الإجمالي قبل الخصم: ${fmt(pur.subtotal)} جنيه</div><div>خصم ${ovDiscTxt(pur)} على الفاتورة: -${fmt(pur.subtotal-(pur.total-(Number(pur.vatAmount)||0)))} جنيه</div></div>`:''}
+    ${(Number(pur.vatAmount)||0)>0?`<div class="doc-info"><div>الإجمالي قبل الضريبة: ${fmt(pur.total-pur.vatAmount)} جنيه</div><div>ضريبة القيمة المضافة (${pur.vatRate||''}%): ${fmt(pur.vatAmount)} جنيه</div></div>`:''}
     <div class="doc-total">الإجمالي: ${fmt(pur.total)} جنيه</div>
     ${purchaseBalanceBoxHtml(pur)}
     <div class="doc-signature"><div class="lbl">المستلم</div><div class="line"></div></div>`;
@@ -15926,7 +16078,10 @@ function renderPurReturns(){
     </div>`;
   }).join('');
 
-  const total=purRetLines.reduce((s,l)=>s+(Number(l.qty)*Number(l.price)),0);
+  const netTotal=purRetLines.reduce((s,l)=>s+(Number(l.qty)*Number(l.price)),0);
+  const _srcPurForVatF=purRetPurchaseIds.length?purchases.find(x=>x.id===purRetPurchaseIds[0]):null;
+  const vatAmount=_docVatAmount(netTotal, _editingPr||_srcPurForVatF);
+  const total=_round2(netTotal+vatAmount);
 
   document.getElementById('tab-purreturns').innerHTML=`
     ${showPurRetForm?`
@@ -15974,7 +16129,7 @@ function renderPurReturns(){
         ${purRetIsCashRefund?`<div class="bonus-box" style="background:var(--bg-eafaf1,#EAFAF1);color:var(--tx-1e8449,#1E8449)">✅ هيتسجل قبض فوري بمبلغ ${fmt(total)} ج في الخزنة فور حفظ المردود (هيظهر "وارد" في الخزنة)، وهيترحّل في كشف حساب المورد كمردود متسدد كاش.</div>`:''}
         <div class="divider"></div>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div style="font-weight:bold;font-size:16px;color:var(--tx-d68910,#D68910)">إجمالي المردود: ${fmt(total)} جنيه</div>
+          ${vatAmount>0?`<div style="font-size:12px;color:var(--tx-717d7e,#717D7E)">شامل ضريبة قيمة مضافة ${fmt(vatAmount)} ج</div>`:''}<div style="font-weight:bold;font-size:16px;color:var(--tx-d68910,#D68910)">إجمالي المردود: ${fmt(total)} جنيه</div>
           <div class="btn-row">
             <button class="btn ${_editingPr?'orange':'green'}" onclick="savePurRet()">${_editingPr?'✓ حفظ التعديل':'✓ حفظ المردود'}</button>
             <button class="btn-outline" onclick="showPurRetForm=false;editPurRetId=null;renderPurReturns()">إلغاء</button>
@@ -16061,7 +16216,10 @@ function savePurRet(){
     }
   }
 
-  const total=purRetLines.reduce((s,l)=>s+(Number(l.qty)*Number(l.price)),0);
+  const netTotal=purRetLines.reduce((s,l)=>s+(Number(l.qty)*Number(l.price)),0);
+  const _srcPurForVat=purRetPurchaseIds.length?purchases.find(x=>x.id===purRetPurchaseIds[0]):null;
+  const vatAmount=_docVatAmount(netTotal, _oldPR||_srcPurForVat); // ضريبة المردود بنفس نسبة فاتورة الشراء الأصلية (أو المردود نفسه عند التعديل)
+  const total=_round2(netTotal+vatAmount);
   const retNum=_oldPR?_oldPR.number:nextDocNumber(purchaseReturns,'purchaseReturn');
   const cashRefund=document.getElementById('pret_is_cash')?.checked||false;
   // فواتير الشراء الأصلية (اختياري): بنسجل اللي اتوزع عليها المردود فعلاً، وعلى كل سطر نصيب كل فاتورة (الأقدم أولًا)
@@ -16076,7 +16234,7 @@ function savePurRet(){
   const _usedPurIds=[];
   _pretSavedLines.forEach(l=>(l.alloc||[]).forEach(a=>{ if(!_usedPurIds.includes(a.purchaseId)) _usedPurIds.push(a.purchaseId); }));
   const _pretPurIds=_usedPurIds.length?_usedPurIds:_selPurIds;
-  const ret={id:_oldPR?_oldPR.id:uid(),number:retNum,..._scSeriesField(_oldPR),..._devField(_oldPR),supplierId,purchaseId:_pretPurIds[0],purchaseIds:_pretPurIds.length?_pretPurIds:undefined,date,lines:_pretSavedLines,total,cashRefund,...bkField(bookNo),createdAt:_oldPR?_oldPR.createdAt:new Date().toISOString()};
+  const ret={id:_oldPR?_oldPR.id:uid(),number:retNum,..._scSeriesField(_oldPR),..._devField(_oldPR),supplierId,purchaseId:_pretPurIds[0],purchaseIds:_pretPurIds.length?_pretPurIds:undefined,date,lines:_pretSavedLines,...(vatAmount>0?{vatAmount,vatRate:_docVatRate(_oldPR||_srcPurForVat)}:{}),total,cashRefund,...bkField(bookNo),createdAt:_oldPR?_oldPR.createdAt:new Date().toISOString()};
   // تعديل مردود موجود: بنشيل نسخته القديمة (الحركات + كل قيودها) وبنسجل الجديدة بنفس الـid والرقم وتاريخ الإنشاء
   if(_oldPR){
     purchaseReturns=purchaseReturns.filter(r=>r.id!==_oldPR.id);
@@ -16088,8 +16246,7 @@ function savePurRet(){
     logActivity('edit','مردود مشتريات','#'+retNum,(suppliers.find(s=>s.id===supplierId)?.name||'')+' • '+fmt(total)+' ج');
   }
   purchaseReturns.push(ret);
-  postJournal('purReturn',ret.id,date,'مردود مشتريات #'+retNum,
-    [{accountId:'ap',debit:total,credit:0},{accountId:'inventory',debit:0,credit:total}]);
+  postJournal('purReturn',ret.id,date,'مردود مشتريات #'+retNum, _purReturnJournalLines(ret));
   // استرداد نقدي: بنستردها كاش فورًا من المورد — قيد عكسي (Dr الخزنة / Cr الموردون)، بنفس منطق مردود المبيعات النقدي بالظبط بس معكوس
   if(cashRefund && total>0){
     postJournal('purReturnRefund',ret.id,date,'استرداد نقدي - مردود مشتريات #'+retNum,
