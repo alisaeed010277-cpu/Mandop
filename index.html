@@ -6219,6 +6219,7 @@ function render(){
   else if(currentTab==='banks')renderBanks();
   else if(currentTab==='pos')renderPos();
   else if(currentTab==='auditlog')renderAuditLog();
+  try{ renderInvoiceTaskbar(); }catch(e){}
 }
 
 // ===== كاشير سريع (POS) — المرحلة ٢: محرك المسح والبيع الفعلي =====
@@ -7385,7 +7386,7 @@ function renderHome(){
     ${renderDayCloseButton()}
     ${kpiGrid}
     <div class="home-shortcuts">
-      ${shortcut('🧾','فاتورة مبيعات',"_autoHoldInvoiceIfOpen();showInvForm=true;editInvoiceId=null;invLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',discount:'',bonus:'',expiry:'',saleUnit:''}];invOverallDiscount=0;invOvMode='pct';invOvAmt=0;invIsCash=false;invDownPayment=0;invBookNo='';switchTab('invoices')")}
+      ${shortcut('🧾','فاتورة مبيعات',"newInvoiceTab();switchTab('invoices')")}
       ${shortcut('📈','المبيعات',"_autoHoldInvoiceIfOpen();showInvForm=false;editInvoiceId=null;switchTab('invoices')")}
       ${shortcut('📥','فاتورة مشتريات',"_autoHoldPurchaseIfOpen();showPurForm=true;editPurchaseId=null;purchaseLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',discount:'',bonus:'',expiry:''}];purOverallDiscount=0;purOvMode='pct';purOvAmt=0;purIsCash=false;purDownPayment=0;purBookNo='';switchTab('purchases')")}
       ${shortcut('🛒','المشتريات',"_autoHoldPurchaseIfOpen();showPurForm=false;editPurchaseId=null;switchTab('purchases')")}
@@ -8574,16 +8575,16 @@ function renderInvoices(){
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
           ${vatAmount>0?`<div style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-bottom:2px">قبل الضريبة: ${fmt(netTotal)} ج + ضريبة قيمة مضافة (${_docVatRate(editingInv||null)}%): ${fmt(vatAmount)} ج</div>`:''}<div><div style="font-weight:bold;font-size:16px;color:var(--tx-1a5276,#1A5276)">الإجمالي: ${fmt(total)} جنيه</div><div style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-top:2px">📦 عدد الأصناف: <b>${invItemsCount}</b>${invDupCount>0?` <span style="color:var(--tx-9c640c,#9C640C);font-weight:bold">• 🔁 ${invDupCount} ${invDupCount===1?'صنف متكرر':'أصناف متكررة'}</span>`:''}</div></div>
           <div class="btn-row">
-            <button class="btn ${editingInv?'orange':'green'}" onclick="saveInvoice()">${editingInv?'✓ حفظ التعديل':'✓ حفظ الفاتورة'}</button>
+            <button class="btn ${editingInv?'orange':'green'}" onclick="saveActiveTab()">${editingInv?'✓ حفظ التعديل':'✓ حفظ الفاتورة'}</button>
             ${!editingInv?`<button class="btn-outline" style="border-color:#D68910;color:var(--tx-d68910,#D68910)" onclick="holdCurrentInvoice()">⏸️ علّق الفاتورة</button>`:''}
-            <button class="btn-outline" onclick="showInvForm=false;editInvoiceId=null;_mobState.inv={c:'',d:''};renderInvoices()">إلغاء</button>
+            <button class="btn-outline" onclick="closeOpenTab(activeOpenId)">إلغاء</button>
           </div>
         </div>
       </div>
     </div>`:''}
     <div class="search-row">
       <input type="text" id="inv_search_input" style="flex:1;border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:6px;padding:8px 10px;" placeholder="🔍 بحث..." value="${esc(invSearch)}" oninput="searchInputHandler(this,v=>invSearch=v,renderInvoices)">
-      ${!showInvForm?`<button class="btn green" onclick="showInvForm=true;editInvoiceId=null;invLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',discount:'',bonus:'',expiry:'',saleUnit:''}];invOverallDiscount=0;invOvMode='pct';invOvAmt=0;invIsCash=false;invDownPayment=0;invBookNo='';renderInvoices()">+ فاتورة جديدة</button>`:''}
+      ${!showInvForm?`<button class="btn green" onclick="newInvoiceTab()">+ فاتورة جديدة</button>`:''}
     </div>
     <div class="card" style="margin-bottom:10px">
       <div class="card-body" style="padding-bottom:10px">
@@ -8683,7 +8684,16 @@ function editInvoice(id){
   invDownPayment=existingDownPay?Number(existingDownPay.amount)||0:0;
   showInvForm=true;
   invDetailId=null;
-  renderInvoices();
+  // التعديل بيفتح في تاب في شريط المهام — نفس الفاتورة مالهاش تابين
+  { const _ex=openInvoices.find(t=>t.editId===id);
+    if(_ex){ activeOpenId=_ex.id; _applyTabToForm(_ex); }
+    else { const _t=_blankTab(id); const _inv=invoices.find(i=>i.id===id)||inv;
+      _t.clientId=_inv.clientId||''; _t.clientName=''; _t.date=invResumeDate||_inv.date||businessDate();
+      _t.isCash=!!invIsCash; _t.bookNo=String(invBookNo||''); _t.lines=JSON.parse(JSON.stringify(invLines));
+      _t.overallDiscount=invOverallDiscount; _t.overallDiscountMode=invOvMode; _t.overallDiscountAmt=invOvAmt;
+      _t.downPayment=invDownPayment; _t.mob={c:_mobState.inv.c||'',d:_mobState.inv.d||''};
+      openInvoices.push(_t); activeOpenId=_t.id; _saveOpenTabs(); } }
+  renderInvoices(); renderInvoiceTaskbar();
 }
 
 // إعادة رسم فورم الفاتورة مع الحفاظ على العميل المختار والتاريخ (بيتصفروا لو عملنا render عادي)
@@ -8990,6 +9000,8 @@ function _resetInvoiceFormState(){
 // فتح فاتورة تانية للتعديل...). لو فيه فورم فاتورة جديدة مفتوح دلوقتي وفيه بيانات فعلاً، بتعلّقه تلقائيًا
 // بدل ما يتمسح بصمت - فمفيش أي طريق في البرنامج تقدر تضيع بيه فاتورة من غير ما تتحفظ في مكان ما
 function _autoHoldInvoiceIfOpen(){
+  // لو فيه فاتورة مفتوحة في شريط المهام فبياناتها محفوظة في التاب نفسه — مش محتاجة تعلّق
+  if(activeOpenId){ _captureTabDraft(); return false; }
   const draft=_captureCurrentDraft();
   if(!draft) return false;
   heldInvoices.push({id:uid(), ...draft, heldAt:new Date().toISOString()});
@@ -9001,6 +9013,8 @@ function _autoHoldInvoiceIfOpen(){
 // زرار "⏸️ علّق الفاتورة" جوه فورم فاتورة جديدة — بتتحفظ زي ما هي بالظبط (عميل/أصناف/خصم/كاش)
 // في قايمة الفواتير المعلقة، والفورم بيتفضى فورًا عشان تبدأ فاتورة جديدة لعميل تاني
 function holdCurrentInvoice(){
+  // فيه تاب مفتوح في شريط المهام؟ زرار "علّق" بيقفل التاب وبيعلّقه في "فواتير معلقة"
+  if(activeOpenId){ closeOpenTab(activeOpenId); return; }
   const draft=_captureCurrentDraft();
   if(!draft){ _resetInvoiceFormState(); renderInvoices(); return; }
   heldInvoices.push({id:uid(), ...draft, heldAt:new Date().toISOString()});
@@ -9009,6 +9023,229 @@ function holdCurrentInvoice(){
   showToast('⏸️ اتعلّقت الفاتورة — تقدر تكمّلها في أي وقت من "فواتير معلقة" فوق');
   renderInvoices();
 }
+
+// ===== فواتير متعددة مفتوحة في نفس الوقت + شريط مهام سفلي (زي نوافذ الويندوز) =====
+// الفكرة: الفورم واحد زي ما هو (نفس المحرك ونفس الحفظ)، واللي بيتغير إن كل فاتورة مفتوحة ليها
+// "نسخة" محفوظة في مصفوفة openInvoices، والتبديل بينها بيحفظ الفورم الحالي ويرجّع التاني.
+// مفيش أي لمس لمحرك الحفظ (_saveInvoiceCore) ولا المخزون ولا القيود ولا الترقيم: كل فاتورة
+// بتتحفظ من نفس الزرار وبنفس الكود بالظبط، والرقم بيتحدد وقت الحفظ زي الأول.
+let openInvoices=[];     // الفواتير المفتوحة (مسودات لسه ما اتحفظتش أو فاتورة قديمة تحت التعديل)
+let activeOpenId=null;   // الفاتورة الظاهرة في الفورم دلوقتي
+const OPEN_TABS_KEY='vs_open_inv_tabs';
+const OPEN_TABS_MAX=6;
+
+function _openTabsVisible(){
+  if(!isRestrictedRole()) return openInvoices;
+  return openInvoices.filter(t=>!t.createdBy || t.createdBy===currentRole);
+}
+function _tabById(id){ return openInvoices.find(t=>t.id===id)||null; }
+function _tabTitle(t){
+  const c=t.clientId?clients.find(x=>x.id===t.clientId):null;
+  const nm=(c&&c.name)||t.clientName||'';
+  return nm||'فاتورة بدون عميل';
+}
+function _tabItemsCount(t){
+  return (t.lines||[]).filter(l=>l.productId||(l.productName&&String(l.productName).trim())||Number(l.qty)>0).length;
+}
+function _tabTotalOf(t){
+  const lines=t.lines||[];
+  const sub=lines.reduce((s,l)=>{
+    const q=Number(l.qty)||0, pr=Number(l.price)||0, d=Number(l.discount)||0;
+    return s+q*pr*(1-d/100);
+  },0);
+  const after=(t.overallDiscountMode==='amt')
+    ? Math.max(0, sub-(Number(t.overallDiscountAmt)||0))
+    : sub-sub*((Number(t.overallDiscount)||0)/100);
+  let tv=Math.max(0,after);
+  // لو ضريبة القيمة المضافة مفعّلة في الملف ده، الشريط بيعرض الإجمالي شامل الضريبة زي الفورم بالظبط
+  try{ if(typeof _docVatAmount==='function'){ tv=Math.round((tv+(Number(_docVatAmount(tv,null))||0))*100)/100; } }catch(e){}
+  return tv;
+}
+function _tabHasData(t){
+  if(!t) return false;
+  if(t.clientId) return true;
+  return _tabItemsCount(t)>0;
+}
+function _saveOpenTabs(){
+  try{ localStorage.setItem(OPEN_TABS_KEY, JSON.stringify({tabs:openInvoices, active:activeOpenId})); }catch(e){}
+}
+function _loadOpenTabs(){
+  try{
+    const raw=localStorage.getItem(OPEN_TABS_KEY);
+    if(!raw){ openInvoices=[]; activeOpenId=null; return; }
+    const o=JSON.parse(raw)||{};
+    openInvoices=Array.isArray(o.tabs)?o.tabs:[];
+    // عند بدء التشغيل بنعرض التابات في الشريط من غير ما نفتح واحدة في الفورم لوحدها
+    activeOpenId=null;
+    openInvoices.forEach(t=>{ if(!t.id) t.id=uid(); if(!Array.isArray(t.lines)) t.lines=[]; if(!t.mob) t.mob={c:'',d:''}; });
+  }catch(e){ openInvoices=[]; activeOpenId=null; }
+}
+
+// حفظ اللي في الفورم دلوقتي جوه التاب النشط (نفس فكرة _captureCurrentDraft بس لكل تاب)
+function _captureTabDraft(){
+  if(!activeOpenId) return null;
+  const t=_tabById(activeOpenId); if(!t) return null;
+  const g=id=>document.getElementById(id);
+  const hasDom=!!g('inv_client');
+  if(hasDom){
+    t.clientId=g('inv_client')?.value||'';
+    t.clientName=g('inv_client_search')?.value||'';
+    t.date=g('inv_date')?.value||t.date||businessDate();
+    t.isCash=!!g('inv_is_cash')?.checked;
+    t.bookNo=String(g('inv_bookno')?.value??invBookNo??'').trim();
+    t.downPayment=Number(g('inv_down_payment')?.value)||0;
+    t.dom=formSnap(['inv_client','inv_client_search','inv_date','inv_is_cash','inv_down_payment','inv_bookno','inv_overall_discount','inv_overall_disc_amt']);
+  }
+  t.lines=JSON.parse(JSON.stringify(invLines));
+  t.overallDiscount=Number(invOverallDiscount)||0;
+  t.overallDiscountMode=invOvMode==='amt'?'amt':'pct';
+  t.overallDiscountAmt=Number(invOvAmt)||0;
+  t.mob={c:(_mobState.inv&&_mobState.inv.c)||'',d:(_mobState.inv&&_mobState.inv.d)||''};
+  _saveOpenTabs();
+  return t;
+}
+// ترجيع التاب للفورم: المتغيرات العامة الأول، وبعد الرسم بنرجّع خانات الفورم نفسها (عميل/تاريخ/كاش/مقدم...)
+function _applyTabToForm(t){
+  if(!t) return;
+  invLines=(t.lines&&t.lines.length)?JSON.parse(JSON.stringify(t.lines)):[{id:uid(),productId:'',productName:'',qty:'',price:'',discount:'',bonus:'',expiry:'',saleUnit:''}];
+  invOverallDiscount=Number(t.overallDiscount)||0;
+  invOvMode=t.overallDiscountMode==='amt'?'amt':'pct';
+  invOvAmt=t.overallDiscountMode==='amt'?(Number(t.overallDiscountAmt)||0):0;
+  invIsCash=!!t.isCash;
+  invBookNo=String(t.bookNo||'');
+  invDownPayment=Number(t.downPayment)||0;
+  _mobState.inv={c:(t.mob&&t.mob.c)||'',d:(t.mob&&t.mob.d)||''};
+  editInvoiceId=t.editId||null;
+  invDetailId=null;
+  showInvForm=true;
+  // ضبط الفورم القديم قبل الرسم عشان الرسم ما ياخدش عميل/تاريخ التاب اللي قبله
+  const sel=document.getElementById('inv_client'); if(sel) sel.value=t.clientId||'';
+  const dt=document.getElementById('inv_date'); if(dt) dt.value=t.date||businessDate();
+  const exists=!!(t.clientId && clients.some(c=>c.id===t.clientId));
+  invResumeClientId=exists?t.clientId:'';
+  invResumeDate=t.date||'';
+  renderInvoices();
+  invResumeClientId=''; invResumeDate='';
+  if(t.dom) formRestore(t.dom);
+}
+function _blankTab(editId){
+  return {id:uid(),editId:editId||null,clientId:'',clientName:'',date:businessDate(),isCash:false,bookNo:'',
+    lines:[{id:uid(),productId:'',productName:'',qty:'',price:'',discount:'',bonus:'',expiry:'',saleUnit:''}],
+    overallDiscount:0,overallDiscountMode:'pct',overallDiscountAmt:0,downPayment:0,mob:{c:'',d:''},
+    dom:null,createdBy:isRestrictedRole()?currentRole:undefined,openedAt:new Date().toISOString()};
+}
+function _activateNextTab(){
+  const vis=_openTabsVisible();
+  if(vis.length){ activeOpenId=vis[0].id; _applyTabToForm(vis[0]); }
+  else { activeOpenId=null; _resetInvoiceFormState(); }
+}
+// فتح فاتورة جديدة (زرار "فاتورة جديدة" أو زرار ＋ في الشريط)
+function newInvoiceTab(){
+  if(activeOpenId) _captureTabDraft();
+  if(_openTabsVisible().length>=OPEN_TABS_MAX){
+    showToast('الحد الأقصى '+OPEN_TABS_MAX+' فواتير مفتوحة في نفس الوقت — اقفل واحدة الأول');
+    return;
+  }
+  const t=_blankTab();
+  openInvoices.push(t);
+  activeOpenId=t.id;
+  _applyTabToForm(t);
+  _saveOpenTabs();
+  renderInvoices(); renderInvoiceTaskbar();
+}
+// التبديل لتاب معيّن
+function activateOpenTab(id){
+  const t=_tabById(id); if(!t) return;
+  if(showInvForm) _captureTabDraft();
+  activeOpenId=id;
+  _applyTabToForm(_tabById(id)||t);
+  _saveOpenTabs();
+  renderInvoices(); renderInvoiceTaskbar();
+}
+// تصغير الفاتورة الحالية (تقفل الفورم وتفضل في الشريط)
+function minimizeActiveTab(){
+  _captureTabDraft();
+  showInvForm=false;
+  _saveOpenTabs();
+  renderInvoices(); renderInvoiceTaskbar();
+}
+// قفل تاب: لو فيه بيانات بيتعلّق في "فواتير معلقة" (زي زرار علّق الفاتورة بالظبط) ومش بيضيع
+function closeOpenTab(id){
+  const t=_tabById(id); if(!t) return;
+  const wasActive=(id===activeOpenId);
+  if(wasActive) _captureTabDraft();
+  const tt=_tabById(id)||t;
+  if(_tabHasData(tt)){
+    heldInvoices.push({id:uid(),clientId:tt.clientId,clientName:tt.clientName,date:tt.date,isCash:tt.isCash,
+      bookNo:tt.bookNo,lines:tt.lines,overallDiscount:tt.overallDiscount,
+      ...(tt.overallDiscountMode==='amt'?{overallDiscountMode:'amt',overallDiscountAmt:tt.overallDiscountAmt}:{}),
+      downPayment:tt.downPayment,...(tt.createdBy?{createdBy:tt.createdBy}:{}),heldAt:new Date().toISOString()});
+    save();
+    showToast('⏸️ الفاتورة اتعلّقت في "فواتير معلقة" — تقدر تكمّلها في أي وقت');
+  }
+  openInvoices=openInvoices.filter(x=>x.id!==id);
+  if(wasActive) _activateNextTab();
+  _saveOpenTabs();
+  renderInvoices(); renderInvoiceTaskbar();
+}
+// حفظ التاب النشط — بيمر على نفس saveInvoice() القديم بالظبط
+function saveActiveTab(){
+  if(!activeOpenId) return saveInvoice();
+  const id=activeOpenId;
+  const res=saveInvoice();
+  if(res && !showInvForm){
+    openInvoices=openInvoices.filter(t=>t.id!==id);
+    activeOpenId=null;
+    _activateNextTab();
+    _saveOpenTabs();
+    renderInvoices(); renderInvoiceTaskbar();
+  }
+  return res;
+}
+// شريط المهام السفلي
+function renderInvoiceTaskbar(){
+  let bar=document.getElementById('invTaskbar');
+  const vis=_openTabsVisible();
+  const show=(currentTab==='invoices' && vis.length>0);
+  if(!show){
+    if(bar) bar.remove();
+    document.body.classList.remove('has-inv-taskbar');
+    document.documentElement.style.setProperty('--inv-tb','0px');
+    return;
+  }
+  if(!bar){ bar=document.createElement('div'); bar.id='invTaskbar'; document.body.appendChild(bar); }
+  bar.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:900;background:#0F3B4C;border-top:2px solid #1ABC9C;box-shadow:0 -4px 14px rgba(0,0,0,.18);display:flex;align-items:center;gap:6px;padding:6px 8px calc(8px + env(safe-area-inset-bottom,0px));overflow-x:auto;direction:rtl';
+  const chip=t=>{
+    const active=(t.id===activeOpenId && showInvForm);
+    const nm=_tabTitle(t), tot=_tabTotalOf(t), items=_tabItemsCount(t);
+    return `<div onclick="activateOpenTab('${t.id}')" style="display:flex;align-items:center;gap:6px;background:${active?'#1ABC9C':'#17505F'};color:#fff;border-radius:8px;padding:6px 8px;white-space:nowrap;cursor:pointer;border:1px solid ${active?'#16A085':'#2C6E7F'};flex:0 0 auto">
+      <span style="font-size:12px;font-weight:bold;max-width:130px;overflow:hidden;text-overflow:ellipsis">${t.editId?'✎ ':''}${esc(nm)}</span>
+      <span class="tb-d" style="font-size:11px;opacity:.92">${items} صنف</span><span style="font-size:11px;opacity:.92">${fmt(tot)} ج</span>
+      <span onclick="event.stopPropagation();closeOpenTab('${t.id}')" title="اقفل الفاتورة" style="background:rgba(0,0,0,.25);border-radius:50%;width:18px;height:18px;display:flex;align-items:center;justify-content:center;font-size:13px;line-height:1;flex:0 0 auto">×</span>
+    </div>`;
+  };
+  bar.innerHTML=`<div style="display:flex;align-items:center;gap:6px;flex:1 1 auto;overflow-x:auto;padding-bottom:2px">${vis.map(chip).join('')}</div>
+    ${showInvForm?`<button onclick="minimizeActiveTab()" title="تصغير" style="background:#2C6E7F;color:#fff;border:none;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:bold;white-space:nowrap;cursor:pointer;flex:0 0 auto">– تصغير</button>`:''}
+    <button onclick="newInvoiceTab()" style="background:#1ABC9C;color:#fff;border:none;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:bold;white-space:nowrap;cursor:pointer;flex:0 0 auto">＋ فاتورة</button>`;
+  document.body.classList.add('has-inv-taskbar');
+  try{ document.documentElement.style.setProperty('--inv-tb', bar.offsetHeight+'px'); }catch(e){}
+  if(!document.getElementById('invTaskbarStyle')){
+    const st=document.createElement('style'); st.id='invTaskbarStyle';
+    st.textContent='body.has-inv-taskbar .card.entry-sheet.as-sheet{bottom:calc(var(--sheet-kb,0px) + var(--inv-tb,0px)) !important;max-height:calc(var(--sheet-vh,100vh) * .92 - var(--inv-tb,0px)) !important}body.has-inv-taskbar .sheet-ov{bottom:var(--inv-tb,0px)}body.has-inv-taskbar{padding-bottom:70px}#invTaskbar .tb-d{display:inline}@media(max-width:600px){#invTaskbar .tb-d{display:none}}body.has-inv-taskbar .whatsapp-float{bottom:84px}@media(max-width:600px){body.has-inv-taskbar{padding-bottom:70px}body.has-inv-taskbar .whatsapp-float{bottom:84px}}';
+    document.head.appendChild(st);
+  }
+}
+// تحديث بيانات الشريط (اسم العميل/عدد الأصناف/الإجمالي) لحظيًا وانت بتكتب في الفاتورة المفتوحة
+setInterval(function(){
+  try{
+    if(activeOpenId && showInvForm && currentTab==='invoices' && document.getElementById('inv_client')){
+      const before=JSON.stringify(_tabById(activeOpenId)&&[_tabById(activeOpenId).clientId,_tabById(activeOpenId).lines]);
+      _captureTabDraft();
+      const t=_tabById(activeOpenId);
+      if(t && before!==JSON.stringify([t.clientId,t.lines])) renderInvoiceTaskbar();
+    }
+  }catch(e){}
+},600);
 
 // استئناف فاتورة معلقة: بترجّع كل بياناتها للفورم بالظبط زي ما سابها المستخدم وتشيلها من قايمة التعليق.
 // لو فيه فاتورة جديدة تانية مفتوحة دلوقتي وفيها بيانات، بتتعلق هي تلقائيًا الأول عشان محدش يضيع
@@ -9029,6 +9266,13 @@ function resumeHeldInvoice(id){
   const clientStillExists=!!(held.clientId && clients.some(c=>c.id===held.clientId));
   invResumeClientId=clientStillExists?held.clientId:'';
   invResumeDate=held.date||'';
+  // الفاتورة المستأنفة بتفتح في تاب جديد في شريط المهام
+  { const _t=_blankTab(); _t.clientId=clientStillExists?held.clientId:''; _t.clientName=held.clientName||'';
+    _t.date=held.date||businessDate(); _t.isCash=!!held.isCash; _t.bookNo=String(held.bookNo||'');
+    _t.lines=JSON.parse(JSON.stringify(invLines)); _t.overallDiscount=invOverallDiscount; _t.overallDiscountMode=invOvMode;
+    _t.overallDiscountAmt=invOvAmt; _t.downPayment=invDownPayment; _t.mob={c:_mobState.inv.c||'',d:_mobState.inv.d||''};
+    if(held.createdBy)_t.createdBy=held.createdBy;
+    openInvoices.push(_t); activeOpenId=_t.id; _saveOpenTabs(); }
   save();
   renderInvoices();
   invResumeClientId='';invResumeDate=''; // كانت لازمة لرندر ده بس - اللي بعده بيحافظ عليها rerenderInvoiceFormKeepFields
@@ -16704,6 +16948,7 @@ document.addEventListener('DOMContentLoaded', async function(){
   renderTabsBar();
   try{
     await loadAllData();
+    try{ _loadOpenTabs(); }catch(e){}
   }catch(e){
     // فشل التحميل نفسه (مش إنه رجع فاضي، لكن حصل خطأ فعلي وهو بيقرا التخزين) —
     // منكملش تهيئة البرنامج عادي عشان منوريش شاشة فاضية وكأن مفيش بيانات أصلاً
@@ -16922,6 +17167,7 @@ _pushBackGuard();
     // قفل الشاشة بنفس زرار "إلغاء" الأصلي بتاع الفورم (عشان كل حالات الفورم تتصفّر زي الأول)
     function requestClose(){
       if(!active || !document.contains(active)) return false;
+      if(typeof activeOpenId!=='undefined' && activeOpenId && typeof showInvForm!=='undefined' && showInvForm && active.closest('#tab-invoices')){ minimizeActiveTab(); return true; }
       var btn=cancelBtn(active);
       if(!btn) return false;
       var doClose=function(){
