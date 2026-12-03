@@ -892,16 +892,20 @@ body.sheet-open .sheet-ov{display:block;animation:sheetFade .22s ease;}
   <div class="header-sub">إدارة العملاء والموردين والفواتير والمخزن</div>
   <div id="companyBar" class="company-bar"></div>
   <div class="header-actions" id="ownerHeaderActions">
+    <span class="hdr-btn" id="curUserChipOwner" style="display:none;cursor:default;pointer-events:none">👤 المالك</span>
+    <button class="hdr-btn" id="switchUserBtnOwner" style="display:none;background:#8E44AD;color:#fff" onclick="requestSwitchUser()">🔁 تبديل المستخدم</button>
     <button class="hdr-btn" onclick="openGlobalSearch()">🔍 بحث</button>
     <button class="hdr-btn" onclick="exportData()">💾 تصدير</button>
     <button class="hdr-btn" onclick="importData()">📂 استيراد</button>
     <button class="hdr-btn" onclick="openPinModal()">🔑 PIN المالك</button>
-    <button class="hdr-btn" onclick="openAppLockModal()">🔐 قفل التطبيق</button>
+    <button class="hdr-btn" id="appLockBtn" onclick="openAppLockModal()">🔐 قفل التطبيق</button>
     <button class="hdr-btn" onclick="openWorkerPinModal()">👤 الصلاحيات</button>
     <button class="hdr-btn" id="handoverBtn" style="display:none;background:#8E44AD;color:#fff" onclick="handoverToWorker()">🔒 تسليم للعامل</button>
   </div>
   <div class="header-actions" id="workerModeBar" style="display:none">
-    <button class="hdr-btn" style="background:#C0392B;color:#fff" onclick="requestReturnToOwner()">🔓 رجوع للمالك</button>
+    <span class="hdr-btn" id="curUserChipWorker" style="display:none;cursor:default;pointer-events:none">👤</span>
+    <button class="hdr-btn" id="switchUserBtnWorker" style="display:none;background:#8E44AD;color:#fff" onclick="requestSwitchUser()">🔁 تبديل المستخدم</button>
+    <button class="hdr-btn" id="returnOwnerBtn" style="background:#C0392B;color:#fff" onclick="requestReturnToOwner()">🔓 رجوع للمالك</button>
   </div>
 </div>
 
@@ -1380,12 +1384,12 @@ let __pinUnlockCallback = null;
 function _resetPinInactivity(){ __pinLastActivity = Date.now(); __pinHiddenAt = null; }
 
 function _anyLockScreenUp(){
-  return !!(document.getElementById('pinLockScreen') || document.getElementById('appPinLockScreen') || document.getElementById('lockScreen'));
+  return !!(document.getElementById('pinLockScreen') || document.getElementById('appPinLockScreen') || document.getElementById('lockScreen') || document.getElementById('loginGateScreen'));
 }
 
 function _startPinInactivityWatch(){
   if(!APP_OPEN_PIN_LOCK) return; // مفيش قفل تلقائي لما قفل الفتح مقفول
-  if(!hasAppLockSet()) return;   // القفل التلقائي تابع لـ PIN قفل التطبيق بس (مش PIN المالك)
+  if(!hasAppLockSet() && !_unifiedLoginOn()) return;   // القفل التلقائي تابع لـ PIN قفل التطبيق، أو للدخول الموحّد بالـ PIN لو اتفعّل
   if(__pinWatchStarted) return;
   __pinWatchStarted = true;
   ['click','keydown','touchstart','mousemove','scroll'].forEach(evt=>{
@@ -1401,6 +1405,16 @@ function _startPinInactivityWatch(){
 }
 
 function _checkPinInactivity(){
+  if(_unifiedLoginOn()){
+    // الدخول الموحّد: رجوع تلقائي لشاشة الـ PIN بعد 4 ساعات من الدخول أو 4 ساعات من غير استخدام
+    if(_anyLockScreenUp()) return;
+    const _n=Date.now();
+    if((_n-__pinLastActivity)>=LOGIN_SESSION_MS || (__pinHiddenAt && (_n-__pinHiddenAt)>=LOGIN_SESSION_MS) || (_n-__loginAt)>=LOGIN_SESSION_MS){
+      __pinHiddenAt=null;
+      endSessionToLogin(true);
+    }
+    return;
+  }
   if(!hasAppLockSet()) return;
   if(_anyLockScreenUp()) return;
   const now = Date.now();
@@ -1739,6 +1753,7 @@ async function _resetPinAfterRecovery(){
   if(!p1 || p1.length<4){ msg.style.color='#FFD700'; msg.textContent='الـ PIN لازم ٤ أرقام على الأقل'; return; }
   if(p1!==p2){ msg.style.color='#FF6B6B'; msg.textContent='الـ PIN مش متطابق'; return; }
   if(await _equalsAppLock(p1)){ msg.style.color='#FF6B6B'; msg.textContent='الـ PIN ده هو نفسه PIN قفل التطبيق — اختار PIN مختلف'; return; }
+  { const _pc=await _ownerPinPersonConflict(p1); if(_pc){ msg.style.color='#FF6B6B'; msg.textContent=_pc; return; } }
   await _setPinHash(p1);
   const el=document.getElementById('pinLockScreen'); if(el) el.remove();
   _restorePinScreenChrome();
@@ -1829,6 +1844,7 @@ async function _submitChangePin(){
   if(!p1 || p1.length<4){ msg.style.color='#E74C3C'; msg.textContent='الـ PIN الجديد لازم ٤ أرقام على الأقل'; return; }
   if(p1!==p2){ msg.style.color='#E74C3C'; msg.textContent='الـ PIN الجديد مش متطابق'; return; }
   if(await _equalsAppLock(p1)){ msg.style.color='#E74C3C'; msg.textContent='الـ PIN ده هو نفسه PIN قفل التطبيق — اختار PIN مختلف'; return; }
+  { const _pc=await _ownerPinPersonConflict(p1); if(_pc){ msg.style.color='#E74C3C'; msg.textContent=_pc; return; } }
   await _setPinHash(p1);
   msg.style.color='#27AE60'; msg.textContent='✅ اتغيّر الـ PIN بنجاح';
 }
@@ -1991,6 +2007,7 @@ async function _submitSetupRolePin(role){
   if(conflict){ msg.style.color='#E74C3C'; msg.textContent=conflict; return; }
   await _roleSetPin(role,p1);
   msg.style.color='#27AE60'; msg.textContent='✅ اتفعّل وضع '+roleLabel(role)+' بنجاح';
+  _resetPinInactivity(); __loginAt=Date.now(); _startPinInactivityWatch();
   _updateHandoverBtnVisibility();
   setTimeout(()=>renderWorkerPinModalContent(), 900);
 }
@@ -2021,8 +2038,9 @@ function _updateHandoverBtnVisibility(){
   const btn=document.getElementById('handoverBtn');
   if(!btn) return;
   const w=hasWorkerPinSet(), p=hasP1PinSet();
-  btn.style.display = (w||p) ? '' : 'none';
+  btn.style.display = ((w||p) && !_unifiedLoginOn()) ? '' : 'none';
   btn.textContent = (w&&p) ? '🔒 تسليم' : '🔒 تسليم '+_lamLabel(roleLabel(p?'p1':'worker'));
+  _updateSwitchUI();
 }
 function _handoverTitle(){
   const w=hasWorkerPinSet(), p=hasP1PinSet();
@@ -2083,6 +2101,7 @@ async function _submitWorkerHandoverUnlock(){
 // الرجوع لوضع المالك — محتاج PIN المالك العادي (نفس _pinHash فوق)
 function requestReturnToOwner(){
   if(!isRestrictedRole()) return;
+  if(_unifiedLoginOn()){ requestSwitchUser(); return; }
   if(!hasPinSet()){
     // مفيش قفل PIN رئيسي مفعّل حاليًا (اتلغى بعد ما وضع العامل كان اتفعّل) —
     // مفيش داعي نطلب PIN مش موجود أصلاً، ده كان بيسبب قفل تام بلا أي حل.
@@ -2165,6 +2184,141 @@ function _applyRoleUI(){
   renderTabsBar();
   try{ syncTabsBarStickyTop(); }catch(e){}
   _updateHandoverBtnVisibility();
+}
+
+
+// ============================================================
+// الدخول الموحّد بالـ PIN (شاشة فتح واحدة + تبديل المستخدم)
+//   • بيشتغل بس لما يكون PIN المالك مفعّل ومعاه PIN للشخص 1 و/أو الشخص 2. غير كده (جهاز مفيهوش PINs أشخاص)
+//     البرنامج بيشتغل بنفس السلوك القديم بالظبط (قفل التطبيق أو فتح عادي).
+//   • عند الفتح: خانة PIN واحدة من غير أسماء. الـ PIN نفسه بيحدد مين (مالك / شخص 1 / شخص 2) وبيفتح شاشته على طول.
+//   • تبديل المستخدم: بيعلّق أي فاتورة مفتوحة في "فواتير معلقة" وبيرجّع لشاشة الـ PIN. مفيش أي لمس للبيانات.
+//   • رجوع تلقائي لشاشة الـ PIN بعد 4 ساعات من الدخول أو 4 ساعات من غير استخدام.
+//   • عدّاد محاولات واحد لكل الأشخاص (مفتاح '_login' في _pinGuard): 5 غلط ورا بعض → قفل مؤقت بنفس السلوك الحالي.
+// الهويات الداخلية (owner / p1 / worker) وأماكن تخزين الـ PIN ما اتغيّرتش خالص.
+// ============================================================
+const LOGIN_SESSION_MS = 4*60*60*1000; // 4 ساعات
+let __loginAt = Date.now();
+let __loginSavedChrome = null;
+let __loginDone = null;
+let __loginBusy = false;
+function _unifiedLoginOn(){ return hasPinSet() && (hasWorkerPinSet() || hasP1PinSet()); }
+// PIN المالك الجديد لازم ما يطابقش PIN أي شخص — عشان الدخول بالـ PIN يعرف يحدد مين بدون لبس
+async function _ownerPinPersonConflict(pin){
+  if(hasP1PinSet() && await verifyP1Pin(pin)) return 'الـ PIN ده مستخدم لوضع '+roleLabel('p1')+' — اختار PIN مختلف';
+  if(hasWorkerPinSet() && await verifyWorkerPin(pin)) return 'الـ PIN ده مستخدم لوضع '+roleLabel('worker')+' — اختار PIN مختلف';
+  return '';
+}
+function _updateSwitchUI(){
+  let on=false; try{ on=_unifiedLoginOn(); }catch(e){}
+  const lbl = isRestrictedRole() ? roleLabel(currentRole) : 'المالك';
+  [['curUserChipOwner','switchUserBtnOwner'],['curUserChipWorker','switchUserBtnWorker']].forEach(function(ids){
+    const c=document.getElementById(ids[0]), b=document.getElementById(ids[1]);
+    if(c){ c.style.display = on ? '' : 'none'; c.textContent = '👤 '+lbl; }
+    if(b){ b.style.display = on ? '' : 'none'; }
+  });
+  const rb=document.getElementById('returnOwnerBtn'); if(rb) rb.style.display = on ? 'none' : '';
+  const al=document.getElementById('appLockBtn'); if(al) al.style.display = on ? 'none' : '';
+}
+function showLoginGate(onDone){
+  if(document.getElementById('loginGateScreen')) return;
+  __loginSavedChrome=[];
+  ['.header','.tabs','.body','.watermark'].forEach(function(sel){
+    const e=document.querySelector(sel);
+    if(e){ __loginSavedChrome.push([e, e.style.display]); e.style.display='none'; }
+  });
+  const el=document.createElement('div');
+  el.id='loginGateScreen';
+  el.style.cssText=`position:fixed;top:0;left:0;right:0;bottom:0;background:linear-gradient(135deg,#1A5276,#1E8449);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:99999;padding:30px;font-family:'Segoe UI',Tahoma,Arial,sans-serif;color:#fff;text-align:center;-webkit-overflow-scrolling:touch;overflow-y:auto;`;
+  el.innerHTML=`
+    <div style="font-size:44px;margin-bottom:16px">🔐</div>
+    <div style="font-weight:bold;margin-bottom:6px;font-size:18px">صديقك المحاسبي</div>
+    <div style="font-weight:bold;margin-bottom:18px;font-size:15px">أدخل الـ PIN الخاص بك</div>
+    <input type="password" inputmode="numeric" pattern="[0-9]*" id="loginGateInput" maxlength="8" autocomplete="off" style="text-align:center;letter-spacing:6px;padding:10px;border-radius:8px;border:none;margin-bottom:14px;width:180px;font-size:18px">
+    <button id="loginGateBtn" onclick="_loginSubmit()" style="background:var(--bg-fff,#fff);color:var(--tx-1a5276,#1A5276);border:none;border-radius:8px;padding:10px 24px;font-weight:bold;cursor:pointer;margin-bottom:10px;width:180px">دخول</button>
+    <div id="loginGateMsg" style="min-height:18px;margin-bottom:10px"></div>
+    <button onclick="_loginForgot()" style="background:none;border:none;color:rgba(255,255,255,.75);text-decoration:underline;cursor:pointer">نسيت PIN المالك؟</button>
+    <div id="forgotPinBox" style="display:none;margin-top:16px;max-width:280px;width:100%"></div>
+  `;
+  document.body.appendChild(el);
+  __loginDone = onDone || null;
+  setTimeout(function(){
+    const inp=document.getElementById('loginGateInput');
+    if(inp){ inp.focus(); inp.addEventListener('keydown', function(e){ if(e.key==='Enter') _loginSubmit(); }); }
+  },50);
+}
+function _loginFinish(role){
+  const el=document.getElementById('loginGateScreen'); if(el) el.remove();
+  (__loginSavedChrome||[]).forEach(function(p){ try{ p[0].style.display=p[1]; }catch(e){} });
+  __loginSavedChrome=null;
+  currentRole=role; DB.set('_currentRole',role);
+  __loginAt=Date.now();
+  _resetPinInactivity();
+  const cb=__loginDone; __loginDone=null;
+  if(cb) cb(role);
+}
+async function _loginSubmit(){
+  const inp=document.getElementById('loginGateInput');
+  const msg=document.getElementById('loginGateMsg');
+  if(!inp||!msg||__loginBusy) return;
+  const val=(inp.value||'').trim();
+  if(!val){ msg.style.color='#FFD700'; msg.textContent='من فضلك أدخل الـ PIN'; return; }
+  const rem=pinLockRemainingSec('_login');
+  if(rem>0){ msg.style.color='#FF6B6B'; msg.textContent='🔒 محاولات غلط كتير — استنى '+rem+' ثانية وحاول تاني'; inp.value=''; return; }
+  __loginBusy=true;
+  try{
+    const hits=[];
+    if(await verifyPin(val)) hits.push('owner');
+    if(hasP1PinSet() && await verifyP1Pin(val)) hits.push('p1');
+    if(hasWorkerPinSet() && await verifyWorkerPin(val)) hits.push('worker');
+    if(hits.length===1){
+      _pinGuardReset('_login');
+      _loginFinish(hits[0]);
+    } else if(hits.length>1){
+      msg.style.color='#FF6B6B'; msg.textContent='⚠️ الـ PIN ده مستخدم لأكتر من شخص — المالك لازم يغيّره (من "نسيت PIN المالك؟" لو لسه مغيّرتوش)';
+      inp.value=''; inp.focus();
+    } else {
+      _pinGuardFail('_login');
+      const r2=pinLockRemainingSec('_login');
+      msg.style.color='#FF6B6B'; msg.textContent = r2>0 ? ('🔒 محاولات غلط كتير — القفل اتقفل '+r2+' ثانية') : '❌ الـ PIN غلط';
+      inp.value=''; inp.focus();
+    }
+  } finally { __loginBusy=false; }
+}
+// نسيت PIN المالك: نفس مسار سؤال الأمان الحالي، وبعد النجاح بيدخل كمالك
+function _loginForgot(){
+  __pinUnlockCallback=function(){ _loginFinish('owner'); };
+  try{ _openForgotPin(); }catch(e){}
+}
+// قبل التبديل/الخروج التلقائي: أي فاتورة مبيعات أو مشتريات مفتوحة فيها بيانات بتتعلّق في "فواتير معلقة" (نفس دوال التعليق الحالية)
+function _holdOpenInvoicesBeforeSwitch(){
+  try{ _openTabsVisible().slice().forEach(function(t){ try{ closeOpenTab(t.id); }catch(e){ console.error(e); } }); }catch(e){ console.error(e); }
+  try{ if(!activeOpenId && showInvForm){ _autoHoldInvoiceIfOpen(); _resetInvoiceFormState(); } }catch(e){ console.error(e); }
+  try{ if(showPurForm){ _autoHoldPurchaseIfOpen(); _resetPurchaseFormState(); } }catch(e){ console.error(e); }
+}
+function _closeOpenPopupsForSwitch(){
+  ['appLockModal','pinModal','workerPinModal','exportModal','globalSearchModal','dayCloseModal','moreTabsModal','tabOrderModal','themeModal','syncModal','confirmModal','alertModal'].forEach(function(id){
+    const m=document.getElementById(id);
+    if(m && getComputedStyle(m).display!=='none') m.style.display='none';
+  });
+  ['workerHandoverScreen','ownerReturnScreen'].forEach(function(id){ const m=document.getElementById(id); if(m) m.remove(); });
+}
+function _afterLoginSwitch(role){
+  _applyRoleUI();
+  if(isRestrictedRole()){ switchTab(roleAllowedTabs()[0]||'invoices'); } else { switchTab('home'); }
+  _startPinInactivityWatch();
+  showToast('👤 دخلت كـ '+(isRestrictedRole()?roleLabel(role):'المالك'));
+}
+function endSessionToLogin(auto){
+  if(!_unifiedLoginOn()) return;
+  if(document.getElementById('loginGateScreen')) return;
+  _holdOpenInvoicesBeforeSwitch();
+  _closeOpenPopupsForSwitch();
+  showLoginGate(_afterLoginSwitch);
+}
+function requestSwitchUser(){
+  if(!_unifiedLoginOn()) return;
+  showConfirm('هتبدّل المستخدم؟ أي فاتورة مفتوحة هتتحفظ في "فواتير معلقة" والبرنامج هيرجع لشاشة الـ PIN.', function(){ endSessionToLogin(false); });
 }
 
 // البيانات الرئيسية
@@ -16789,7 +16943,7 @@ function initActivation(){
     }
     _startPinInactivityWatch();
     };
-    if(hasAppLockSet()){ showAppLockScreen(_afterPinOk); } else { _afterPinOk();
+    if(_unifiedLoginOn()){ showLoginGate(_afterPinOk); } else if(hasAppLockSet()){ showAppLockScreen(_afterPinOk); } else { _afterPinOk();
     }
     return;
   }
@@ -16812,7 +16966,7 @@ function initActivation(){
         }
         _startPinInactivityWatch();
       };
-      if(hasAppLockSet()){ showAppLockScreen(_afterPinOkTrial); } else { _afterPinOkTrial(); }
+      if(_unifiedLoginOn()){ showLoginGate(_afterPinOkTrial); } else if(hasAppLockSet()){ showAppLockScreen(_afterPinOkTrial); } else { _afterPinOkTrial(); }
       return;
     }
     // التجربة خلصت
