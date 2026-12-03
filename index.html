@@ -1629,7 +1629,7 @@ function renderAppLockModalContent(){
   if(!has){
     el.innerHTML=`
       <div class="pm-title" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:4px">🔐 تفعيل قفل التطبيق</div>
-      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">قفل التطبيق ليه PIN منفصل تمامًا عن PIN المالك. بيقفل البرنامج لما يتفتح وبعد ${durLabel} من عدم الاستخدام، وبيشتغل في كل الأوضاع (المالك / ${modes}) — يعني الشخص اللي ماسك الجهاز يقدر يفتحه بالـ PIN ده من غير ما يحتاج PIN المالك. PIN المالك للرجوع لوضعك بس. مش بديل عن كود التفعيل.</div>
+      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">قفل التطبيق ليه PIN منفصل تمامًا عن PIN المالك. بيقفل البرنامج لما يتفتح وبعد ${durLabel} من عدم الاستخدام، وأي حد يعرف الـ PIN ده يقدر يفتحه. القفل ده بيشتغل بس على الأجهزة اللي مفيهاش PINs للأشخاص: أول ما تحدد PIN للمالك وPIN لأحد الأشخاص (${modes})، شاشة الـ PIN هي اللي بتفتح البرنامج وقفل التطبيق بيتشال من الشاشة. ولو شلت PINs الأشخاص، قفل التطبيق يرجع يشتغل زي الأول. مش بديل عن كود التفعيل.</div>
       <div class="form-row">
         <div class="form-group"><div class="lbl">PIN قفل التطبيق (من ٤ لـ ٨ أرقام)</div><input type="password" inputmode="numeric" maxlength="8" id="setupAppLock1" style="${pinFld}"></div>
         <div class="form-group"><div class="lbl">تأكيد PIN</div><input type="password" inputmode="numeric" maxlength="8" id="setupAppLock2" style="${pinFld}"></div>
@@ -1646,7 +1646,7 @@ function renderAppLockModalContent(){
   } else {
     el.innerHTML=`
       <div class="pm-title" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:4px">🔐 قفل التطبيق مفعّل</div>
-      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">البرنامج بيتقفل لما يتفتح وبعد ${durLabel} من عدم الاستخدام في كل الأوضاع، وبيتفتح بالـ PIN ده بس. منفصل تمامًا عن PIN المالك.</div>
+      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">البرنامج بيتقفل لما يتفتح وبعد ${durLabel} من عدم الاستخدام، وبيتفتح بالـ PIN ده بس. منفصل تمامًا عن PIN المالك. القفل ده شغال طول ما مفيش PINs للأشخاص؛ أول ما تحدد PIN لأحد الأشخاص (${modes})، شاشة الـ PIN هي اللي بتفتح البرنامج وقفل التطبيق بيتشال من الشاشة. ولو شلت PINs الأشخاص، بيرجع يشتغل زي الأول.</div>
       <div class="pm-sub" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:8px">تغيير الـ PIN</div>
       <div class="form-row">
         <div class="form-group" style="min-width:100%"><div class="lbl">الـ PIN الحالي</div><input type="password" inputmode="numeric" maxlength="8" id="curAppLock" style="${pinFld}"></div>
@@ -1777,7 +1777,7 @@ function renderPinModalContent(){
   if(!has){
     el.innerHTML=`
       <div class="pm-title" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:4px">🔑 تفعيل PIN المالك</div>
-      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">ده PIN المالك: بيتطلب للرجوع لوضعك بعد ما تسلّم الجهاز لشخص من زرار 👤 الصلاحيات (ولازم يتفعّل الأول قبل أي وضع تسليم). مبيقفلش البرنامج عند الفتح — قفل فتح البرنامج ليه PIN منفصل تمامًا من زرار 🔐 قفل التطبيق. مش بديل عن كود التفعيل.</div>
+      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">ده PIN المالك، ولازم يتفعّل الأول قبل ما تحدد PIN لأي شخص من زرار 👤 الصلاحيات. أول ما تحدد PIN ${esc(_lamLabel(roleLabel('p1')))} أو ${esc(roleLabel('worker'))}، شاشة الـ PIN هي اللي بتفتح البرنامج: كل واحد يكتب PIN بتاعه ويدخل على شاشته على طول، وPIN المالك بيدخلك كمالك. لحد ما تحدد PIN لشخص، البرنامج بيفتح زي ما هو (وقفل التطبيق لو مفعّل). مش بديل عن كود التفعيل.</div>
       <div class="form-row">
         <div class="form-group"><div class="lbl">PIN جديد (٤ أرقام على الأقل)</div><input type="password" inputmode="numeric" id="setupPin1" style="border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:6px;padding:8px 10px;width:100%;background:var(--bg-fdfefe,#FDFEFE);color:var(--tx-1c2833,#1C2833);box-sizing:border-box;text-align:center;letter-spacing:4px"></div>
         <div class="form-group"><div class="lbl">تأكيد PIN</div><input type="password" inputmode="numeric" id="setupPin2" style="border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:6px;padding:8px 10px;width:100%;background:var(--bg-fdfefe,#FDFEFE);color:var(--tx-1c2833,#1C2833);box-sizing:border-box;text-align:center;letter-spacing:4px"></div>
@@ -1794,7 +1794,7 @@ function renderPinModalContent(){
   } else {
     el.innerHTML=`
       <div class="pm-title" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:4px">🔑 PIN المالك مفعّل</div>
-      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">PIN المالك بيتطلب للرجوع لوضعك بعد التسليم بس، ومبيقفلش البرنامج عند الفتح — قفل فتح البرنامج ليه PIN منفصل تمامًا من زرار 🔐 قفل التطبيق. تقدر تلغيه من تحت (لو مفيش وضع تسليم مفعّل).</div>
+      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">${_unifiedLoginOn() ? 'PIN المالك بيدخلك كمالك من شاشة الفتح، من غير تسليم. من زرار 👤 الصلاحيات بتحدد PIN '+esc(roleLabel('p1'))+' و'+esc(roleLabel('worker'))+' وتقدر تغيّرهم في أي وقت. للرجوع لوضع المالك من أي وضع تاني: «تبديل المستخدم» ثم PIN المالك. والبرنامج بيرجع لشاشة الـ PIN بعد 4 ساعات من آخر دخول أو 4 ساعات من غير استخدام. تقدر تلغيه من تحت (لو مفيش وضع شخص مفعّل). مش بديل عن كود التفعيل.' : 'PIN المالك مفعّل، ومبيقفلش البرنامج عند الفتح لوحده (لو قفل التطبيق مفعّل هو اللي بيفتح البرنامج). أول ما تحدد PIN '+esc(_lamLabel(roleLabel('p1')))+' أو '+esc(roleLabel('worker'))+' من زرار 👤 الصلاحيات، شاشة الـ PIN هي اللي بتفتح البرنامج وPIN المالك بيدخلك كمالك. تقدر تلغيه من تحت. مش بديل عن كود التفعيل.'}</div>
       <div class="pm-sub" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:8px">تغيير الـ PIN</div>
       <div class="form-row">
         <div class="form-group" style="min-width:100%"><div class="lbl">الـ PIN الحالي</div><input type="password" inputmode="numeric" id="curPin" style="border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:6px;padding:8px 10px;width:100%;background:var(--bg-fdfefe,#FDFEFE);color:var(--tx-1c2833,#1C2833);box-sizing:border-box;text-align:center;letter-spacing:4px"></div>
@@ -1854,7 +1854,7 @@ async function _submitRemovePin(){
   const msg=document.getElementById('pinRemoveMsg');
   const ok = await verifyPin(cur);
   if(!ok){ msg.style.color='#E74C3C'; msg.textContent='❌ الـ PIN غلط'; return; }
-  if(hasWorkerPinSet()||hasP1PinSet()){ const _act=[hasP1PinSet()?'وضع '+roleLabel('p1'):'', hasWorkerPinSet()?'وضع '+roleLabel('worker'):''].filter(Boolean).join(' و '); msg.style.color='#E74C3C'; msg.textContent='⚠️ متقدرش تلغي قفل الـ PIN دلوقتي — "'+_act+'" لسه مفعّل، ولو لغيت PIN المالك هيقدر أي حد في وضع التسليم يرجع لوضع المالك من غير PIN. الغي الأوضاع دي الأول من زرار 👤، وبعدين ارجع الغي قفل الـ PIN.'; return; }
+  if(hasWorkerPinSet()||hasP1PinSet()){ const _act=[hasP1PinSet()?'وضع '+roleLabel('p1'):'', hasWorkerPinSet()?'وضع '+roleLabel('worker'):''].filter(Boolean).join(' و '); msg.style.color='#E74C3C'; msg.textContent='⚠️ متقدرش تلغي PIN المالك دلوقتي — "'+_act+'" لسه مفعّل، والدخول بالـ PIN محتاج PIN المالك. الغي الأوضاع دي الأول من زرار 👤، وبعدين ارجع الغي PIN المالك.'; return; }
   DB.set('_pinHash', null);
   DB.set('_pinQ', null);
   DB.set('_pinA', null);
@@ -1974,7 +1974,7 @@ function renderWorkerPinModalContent(){
   if(!el) return;
   el.innerHTML=`
     <div class="pm-title" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:4px">👤 الصلاحيات</div>
-    <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">تقدر تسلّم الجهاز لشخص بصلاحيات محدودة. كل وضع ليه اسم تقدر تغيّره وPIN مستقل، والرجوع لوضعك دايمًا محتاج PIN المالك بتاعك.</div>
+    <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">${_unifiedLoginOn() ? 'كل واحد بيكتب PIN بتاعه في شاشة الفتح ويدخل على شاشته على طول. كل وضع ليه اسم تقدر تغيّره وPIN مستقل، وتقدر تغيّر PIN أي شخص أو تحط له واحد جديد في أي وقت. للرجوع لوضع المالك من أي وضع تاني: «تبديل المستخدم» ثم PIN المالك.' : 'حدد PIN لشخص بصلاحيات محدودة. كل وضع ليه اسم تقدر تغيّره وPIN مستقل. أول ما تحدد PIN لأي شخص، شاشة الـ PIN هي اللي بتفتح البرنامج: كل واحد يكتب PIN بتاعه ويدخل على شاشته على طول، وقفل التطبيق بيتشال من الشاشة، والرجوع لوضع المالك بيكون بـ «تبديل المستخدم» ثم PIN المالك.'}</div>
     ${_roleBlockHtml('p1')}
     <div style="border-top:2px solid var(--bd-d5d8dc,#D5D8DC);margin:16px 0"></div>
     ${_roleBlockHtml('worker')}
