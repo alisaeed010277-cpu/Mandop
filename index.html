@@ -1231,7 +1231,18 @@ function _pinGuardAll(){ return DB.get('_pinGuard')||{}; }
 function pinLockRemainingSec(storageKey){ const g=_pinGuardAll()[storageKey]; if(!g||!g.until) return 0; const r=Math.ceil((g.until-Date.now())/1000); return r>0?r:0; }
 function _pinGuardFail(storageKey){ const all=_pinGuardAll(); const g=all[storageKey]||{fails:0,until:0}; g.fails=(g.fails||0)+1; if(g.fails>=5){ g.until=Date.now()+Math.min(900, 30*Math.pow(2,g.fails-5))*1000; } all[storageKey]=g; DB.set('_pinGuard',all); }
 function _pinGuardReset(storageKey){ const all=_pinGuardAll(); if(all[storageKey]){ delete all[storageKey]; DB.set('_pinGuard',all); } }
-async function _verifyCred(storageKey, prefix, secret, countAttempt){
+function _digitsToLatin(t){ return String(t).replace(/[\u0660-\u0669]/g,function(d){ return String(d.charCodeAt(0)-0x0660); }).replace(/[\u06F0-\u06F9]/g,function(d){ return String(d.charCodeAt(0)-0x06F0); }); }
+async function _verifyCred(storageKey, prefix, secret, countAttempt, _inner){
+  // الـ PIN بيتقبل بأرقام عربية (٠-٩) أو إنجليزية: بنجرّب الشكل اللي اتكتب، والإنجليزي، والعربي. محاولة غلط واحدة بتتحسب مرة واحدة.
+  if(!_inner && String(prefix).indexOf('ans')!==0){
+    const st0=DB.get(storageKey); if(!st0) return false;
+    if(countAttempt && pinLockRemainingSec(storageKey)>0) return false;
+    const lat=_digitsToLatin(secret), ar=lat.replace(/[0-9]/g,function(d){ return '\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669'.charAt(+d); });
+    const cands=[secret]; if(lat!==secret) cands.push(lat); if(ar!==secret && ar!==lat) cands.push(ar);
+    let ok0=false; for(const c of cands){ if(await _verifyCred(storageKey,prefix,c,false,true)){ ok0=true; break; } }
+    if(countAttempt){ if(ok0) _pinGuardReset(storageKey); else _pinGuardFail(storageKey); }
+    return ok0;
+  }
   const stored=DB.get(storageKey); if(!stored) return false;
   if(countAttempt && pinLockRemainingSec(storageKey)>0) return false; // مقفول مؤقتًا — حتى الـ PIN الصح بيترد لحد ما القفل يخلص
   let ok=false;
