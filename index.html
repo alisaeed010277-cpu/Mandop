@@ -1732,7 +1732,7 @@ function _openForgotPin(){
   const q = DB.get('_pinQ') || 'سؤال الأمان';
   box.style.display='block';
   box.innerHTML=`
-    <div class="pls-hint" style="color:rgba(255,255,255,.9);margin-bottom:8px">${q}</div>
+    <div class="pls-hint" style="color:rgba(255,255,255,.9);margin-bottom:8px">${esc(q)}</div>
     <input type="text" id="pinRecoveryAnswer" style="width:100%;padding:8px;border-radius:6px;border:none;margin-bottom:8px;text-align:center;box-sizing:border-box" placeholder="إجابتك">
     <button onclick="_verifyPinRecovery()" class="pls-btn-sm" style="width:100%;background:var(--bg-fff,#fff);color:var(--tx-1a5276,#1A5276);border:none;border-radius:6px;padding:8px;font-weight:bold;cursor:pointer">تأكيد الإجابة</button>
     <div id="pinRecoveryMsg" class="pls-hint" style="min-height:16px;margin-top:6px"></div>
@@ -2072,7 +2072,7 @@ function showWorkerHandoverScreen(){
   el.style.cssText=`position:fixed;top:0;left:0;right:0;bottom:0;background:linear-gradient(135deg,#1A5276,#1E8449);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:99999;padding:30px;font-family:'Segoe UI',Tahoma,Arial,sans-serif;color:#fff;text-align:center;`;
   el.innerHTML=`
     <div style="font-size:40px;margin-bottom:16px">👤</div>
-    <div style="font-weight:bold;margin-bottom:18px;font-size:16px">${_handoverTitle()}</div>
+    <div style="font-weight:bold;margin-bottom:18px;font-size:16px">${esc(_handoverTitle())}</div>
     <input type="password" inputmode="numeric" pattern="[0-9]*" id="workerHandoverInput" maxlength="8" style="text-align:center;letter-spacing:6px;padding:10px;border-radius:8px;border:none;margin-bottom:14px;width:180px">
     <button onclick="_submitWorkerHandoverUnlock()" style="background:var(--bg-fff,#fff);color:var(--tx-1a5276,#1A5276);border:none;border-radius:8px;padding:10px 24px;font-weight:bold;cursor:pointer;margin-bottom:10px;width:180px">دخول</button>
     <div id="workerHandoverMsg" style="min-height:18px;margin-bottom:10px"></div>
@@ -2929,8 +2929,7 @@ function _diagInit(){
       if(!open){ box.textContent='🩺'; return; }
       const d=window.__diagData||{}; const er=(x)=>x?(x.c+' '+_diagAgo(x.t)):'—';
       box.textContent=[
-        'الجهاز: '+(__deviceId||'?')+(__googleUser?' (جوجل)':''),
-        'مزامنة: '+(syncEnabled?'مفعّلة':'لا')+' | جاهزة للرفع: '+(__syncPushReady?'نعم':'لا'),
+        'الجهاز: '+(__deviceId||'?'),
         'آخر تحميل أولي: '+_diagAgo(d.loadOk),
         'آخر رفع ناجح: '+_diagAgo(d.pushOk),
         'آخر خطأ رفع: '+er(d.pushErr),
@@ -2950,50 +2949,59 @@ function _diagInit(){
 try{ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', _diagInit); else _diagInit(); }catch(e){}
 
 // حفظ async في IndexedDB
+const _idbSavedJson=Object.create(null);
+function _idbSetIfChanged(key,val){
+  let s;
+  try{ s=JSON.stringify(val); }catch(e){ return idbSet(key,val); }
+  if(_idbSavedJson[key]===s) return;
+  _idbSavedJson[key]=s;
+  return idbSet(key,val).catch(e=>{ delete _idbSavedJson[key]; throw e; });
+}
 const save=()=>{
-  idbSet(KEYS.clients,clients);
-  idbSet(KEYS.invoices,invoices);
-  idbSet(KEYS.payments,payments);
-  idbSet(KEYS.stock,stock);
-  idbSet(KEYS.movements,movements);
-  idbSet(KEYS.returns,returns);
-  idbSet(KEYS.suppliers,suppliers);
-  idbSet(KEYS.purchases,purchases);
-  idbSet(KEYS.supplierPayments,supplierPayments);
-  idbSet(KEYS.purchaseReturns,purchaseReturns);
-  idbSet(KEYS.companyProfile,companyProfile);
-  idbSet(KEYS.expenses,expenses);
-  idbSet(KEYS.expenseCategories,expenseCategories);
-  idbSet(KEYS.treasuryOpening,treasuryOpening);
-  idbSet(KEYS.lowStockDefault,lowStockDefault);
-  idbSet(KEYS.expiryAlertMonths,expiryAlertMonths);
-  idbSet(KEYS.docNumberCounters,docNumberCounters);
-  idbSet(KEYS.repNotes,repNotes);
-  idbSet(KEYS.clientNotes,clientNotes);
-  idbSet(KEYS.checksPayable,checksPayable);
-  idbSet(KEYS.checksReceivable,checksReceivable);
-  idbSet(KEYS.bankAccounts,bankAccounts);
-  idbSet(KEYS.bankTransactions,bankTransactions);
-  idbSet(KEYS.subStock,subStock);
-  idbSet(KEYS.subTransfers,subTransfers);
-  idbSet(KEYS.walletTransactions,walletTransactions);
-  idbSet(KEYS.subCashTx,subCashTx);
-  idbSet(KEYS.chartOfAccounts,chartOfAccounts);
-  idbSet(KEYS.journalEntries,journalEntries);
-  idbSet(KEYS.productions,productions);
-  idbSet(KEYS.deletedIds,deletedIds);
-  idbSet(KEYS.heldInvoices,heldInvoices);
-  idbSet(KEYS.heldPurchases,heldPurchases);
-  idbSet(KEYS.auditLog,auditLog);
-  try{ pushSyncSnapshot(); }catch(e){} // مزامنة اختيارية بالخلفية - أي مشكلة فيها متأثرش على الحفظ المحلي فوق
-  try{ pushSilentBackup(); }catch(e){} // نسخة احتياطية صامتة تلقائية لكل عميل - نفس مبدأ الأمان
+  _idbSetIfChanged(KEYS.clients,clients);
+  _idbSetIfChanged(KEYS.clients,clients);
+  _idbSetIfChanged(KEYS.invoices,invoices);
+  _idbSetIfChanged(KEYS.payments,payments);
+  _idbSetIfChanged(KEYS.stock,stock);
+  _idbSetIfChanged(KEYS.movements,movements);
+  _idbSetIfChanged(KEYS.returns,returns);
+  _idbSetIfChanged(KEYS.suppliers,suppliers);
+  _idbSetIfChanged(KEYS.purchases,purchases);
+  _idbSetIfChanged(KEYS.supplierPayments,supplierPayments);
+  _idbSetIfChanged(KEYS.purchaseReturns,purchaseReturns);
+  _idbSetIfChanged(KEYS.companyProfile,companyProfile);
+  _idbSetIfChanged(KEYS.expenses,expenses);
+  _idbSetIfChanged(KEYS.expenseCategories,expenseCategories);
+  _idbSetIfChanged(KEYS.treasuryOpening,treasuryOpening);
+  _idbSetIfChanged(KEYS.lowStockDefault,lowStockDefault);
+  _idbSetIfChanged(KEYS.expiryAlertMonths,expiryAlertMonths);
+  _idbSetIfChanged(KEYS.docNumberCounters,docNumberCounters);
+  _idbSetIfChanged(KEYS.repNotes,repNotes);
+  _idbSetIfChanged(KEYS.clientNotes,clientNotes);
+  _idbSetIfChanged(KEYS.checksPayable,checksPayable);
+  _idbSetIfChanged(KEYS.checksReceivable,checksReceivable);
+  _idbSetIfChanged(KEYS.bankAccounts,bankAccounts);
+  _idbSetIfChanged(KEYS.bankTransactions,bankTransactions);
+  _idbSetIfChanged(KEYS.subStock,subStock);
+  _idbSetIfChanged(KEYS.subTransfers,subTransfers);
+  _idbSetIfChanged(KEYS.walletTransactions,walletTransactions);
+  _idbSetIfChanged(KEYS.subCashTx,subCashTx);
+  _idbSetIfChanged(KEYS.chartOfAccounts,chartOfAccounts);
+  _idbSetIfChanged(KEYS.journalEntries,journalEntries);
+  _idbSetIfChanged(KEYS.productions,productions);
+  _idbSetIfChanged(KEYS.deletedIds,deletedIds);
+  _idbSetIfChanged(KEYS.heldInvoices,heldInvoices);
+  _idbSetIfChanged(KEYS.heldPurchases,heldPurchases);
+  _idbSetIfChanged(KEYS.auditLog,auditLog);
   try{ _tabNotifySaved(); }catch(e){}
   try{ _syncOnSave(); }catch(e){} // تتبع التغييرات للمزامنة: خامل تمامًا لو الجهاز مش مربوط
 };
 
 async function loadAllData(){
   const keys=[KEYS.clients,KEYS.invoices,KEYS.payments,KEYS.stock,KEYS.movements,KEYS.returns,KEYS.suppliers,KEYS.purchases,KEYS.supplierPayments,KEYS.purchaseReturns,KEYS.companyProfile,KEYS.expenses,KEYS.treasuryOpening,KEYS.repNotes,KEYS.clientNotes,KEYS.checksPayable,KEYS.checksReceivable,KEYS.bankAccounts,KEYS.chartOfAccounts,KEYS.journalEntries,KEYS.productions,KEYS.lowStockDefault,KEYS.expiryAlertMonths,KEYS.deletedIds,KEYS.docNumberCounters,KEYS.heldInvoices,KEYS.heldPurchases,KEYS.auditLog,KEYS.expenseCategories,KEYS.bankTransactions,KEYS.subStock,KEYS.subTransfers,KEYS.walletTransactions,KEYS.subCashTx];
-  const [c,i,p,s,m,r,sup,pur,spay,pret,comp,exp,tOpen,rNotes,cNotes,chkPay,chkRec,bAcc,coa,jrnl,prod,lsd,eam,delIds,dnc,hInv,hPur,aLog,expCats,bTx,sStock,sTrans,wTx,scTx]=await Promise.all(keys.map(k=>idbGet(k)));
+  const _rawIdbVals=await Promise.all(keys.map(k=>idbGet(k)));
+  keys.forEach((k,idx)=>{ if(_rawIdbVals[idx]!==undefined && _rawIdbVals[idx]!==null){ try{ _idbSavedJson[k]=JSON.stringify(_rawIdbVals[idx]); }catch(e){} } });
+  const [c,i,p,s,m,r,sup,pur,spay,pret,comp,exp,tOpen,rNotes,cNotes,chkPay,chkRec,bAcc,coa,jrnl,prod,lsd,eam,delIds,dnc,hInv,hPur,aLog,expCats,bTx,sStock,sTrans,wTx,scTx]=_rawIdbVals;
   clients  = c || JSON.parse(localStorage.getItem(KEYS.clients)||'[]');
   invoices = i || JSON.parse(localStorage.getItem(KEYS.invoices)||'[]');
   payments = p || JSON.parse(localStorage.getItem(KEYS.payments)||'[]');
@@ -5242,29 +5250,8 @@ if(!__deviceId){
   __deviceId = 'dev_' + Math.random().toString(36).slice(2,10);
   DB.set('_deviceId', __deviceId);
 }
-// حالة تسجيل الدخول بجوجل — خط دفاع إضافي واختياري تمامًا، مش شرط لاستخدام البرنامج
-let __googleUser = null;
-
-// نسخة احتياطية صامتة تلقائية — منفصلة تمامًا عن خاصية "ربط الأجهزة" الاختيارية.
-// دي شغالة لكل عميل تلقائيًا من غير ما يعمل أي حاجة أو يعرف إنها موجودة أصلاً — الهدف
-// الوحيد بتاعها إنه لو حصل مسح مفاجئ لتخزين المتصفح، البرنامج يقدر يسترجع بياناته
-// لوحده. بتحفظ تحت معرّف الجهاز نفسه (__deviceId) اللي موجود أصلاً في localStorage —
-// ده بيفضل موجود حتى لو IndexedDB (مكان البيانات الأساسي) اتمسح لوحده. لو العميل رابط
-// حسابه بجوجل، بترفع نفس النسخة كمان تحت حساب الجوجل — ده بيفضل موجود حتى لو localStorage
-// نفسه (وبالتالي معرّف الجهاز) اتمسح، وهو الحالة النادرة اللي معرّف الجهاز مبيقدرش يغطيها.
-// ===== تحصين النسخة الاحتياطية السحابية (BACKUP-HARDENING START) =====
-// أسباب التحصين (كلها اتأكدت من قراءة الكود، ومفيش تغيير في أي شاشة أو منطق شغال):
-//  1) كان ممكن النسخة الحقيقية تتكتب عليها نسخة فاضية: _onGoogleAuthReady/save() بيشغّلوا pushSilentBackup
-//     قبل أو بعد مسح التخزين على بيانات فاضية → النسخة السحابية نفسها بتتمسح قبل ما الاسترجاع يلحق يقراها.
-//  2) مستند Firestore الواحد حده 1 ميجا؛ أي عميل بياناته كبرت كان الرفع بيفشل بصمت للأبد (catch بيتجاهل).
-//  3) الاسترجاع كان بيقبل مصفوفة فاضية على إنها "نجاح" وبيرجّع للعميل برنامج فاضي.
 let __dataLoaded=false;                       // لسه البيانات المحلية متحملتش من IndexedDB؟ ممنوع أي رفع قبلها
 let __wipeUnresolved=!!DB.get('_wipeUnresolved'); // اتشك في مسح ومعرفناش نسترجع: منكتبش فوق النسخة الأصلية
-let _lastSilentPush=0, _bkTrail=null, _bkRunning=false, _bkPending=null;
-const _bkLastSig={};                          // آخر نسخة اترفعت بنجاح لكل مفتاح — منعيدش رفع نفس البيانات
-const BK_SINGLE_DOC_MAX_BYTES=500000;         // نص حد المستند الواحد تقريبًا (هامش أمان للتحويل لحجم Firestore)
-const BK_CHUNK_CHARS=250000;                  // حجم القطعة لو البيانات كبيرة
-
 function _hasAnyBusinessData(){
   return clients.length>0||invoices.length>0||stock.length>0||movements.length>0||suppliers.length>0||purchases.length>0||
          payments.length>0||supplierPayments.length>0||expenses.length>0||returns.length>0||purchaseReturns.length>0;
@@ -5286,205 +5273,6 @@ function _bkPayload(){
     companyProfile, lowStockDefault, expiryAlertMonths, deletedIds, docNumberCounters
   };
 }
-function _bkMeta(){
-  return {
-    _deviceId: __deviceId,
-    _savedAt: (typeof firebase!=='undefined' && firebase.firestore && firebase.firestore.FieldValue)
-      ? firebase.firestore.FieldValue.serverTimestamp() : Date.now()
-  };
-}
-function _bkTime(v){
-  if(v && typeof v.toMillis==='function') return v.toMillis();
-  return (typeof v==='number') ? v : 0;
-}
-function _utf8Len(s){ return new TextEncoder().encode(s).length; }
-function _quickHash(s){ let h=5381; for(let i=0;i<s.length;i++){ h=((h<<5)+h+s.charCodeAt(i))|0; } return (h>>>0).toString(36); }
-function _bkDayKey(){ const d=new Date(); return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate(); }
-function _bkSplit(json){
-  // تقطيع النص من غير ما نقطع زوج surrogate (إيموجي) من النص — وإلا بيتبوّظ لما بنجمع القطع تاني
-  const out=[]; let pos=0;
-  while(pos<json.length){
-    let end=Math.min(pos+BK_CHUNK_CHARS, json.length);
-    if(end<json.length){ const c=json.charCodeAt(end-1); if(c>=0xD800 && c<=0xDBFF) end--; }
-    out.push(json.slice(pos,end)); pos=end;
-  }
-  return out;
-}
-
-// ضغط/فك ضغط (gzip + base64) للقطات اليومية بس. النسخة الرئيسية فضلت بنفس الشكل القديم بالظبط (متوافقة مع أي نسخة
-// قديمة من البرنامج)، واللقطات اليومية هي أكتر من 80% من حجم التخزين. لو المتصفح مش بيدعم الضغط، أو أي خطوة فشلت،
-// بنكتب اللقطة بالشكل القديم زي ما كانت.
-async function _bkGzipB64(str){
-  if(typeof CompressionStream==='undefined') throw new Error('no CompressionStream');
-  const cs=new CompressionStream('gzip');
-  const w=cs.writable.getWriter();
-  w.write(new TextEncoder().encode(str)).catch(()=>{}); w.close().catch(()=>{});
-  const u8=new Uint8Array(await new Response(cs.readable).arrayBuffer());
-  let bin=''; for(let i=0;i<u8.length;i+=0x8000) bin+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));
-  return btoa(bin);
-}
-async function _bkGunzipB64(b64){
-  if(typeof DecompressionStream==='undefined') throw new Error('no DecompressionStream');
-  const bin=atob(b64); const u8=new Uint8Array(bin.length);
-  for(let i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i);
-  const ds=new DecompressionStream('gzip');
-  const w=ds.writable.getWriter();
-  w.write(u8).catch(()=>{}); w.close().catch(()=>{});
-  return new TextDecoder().decode(await new Response(ds.readable).arrayBuffer());
-}
-// كتابة لقطة يومية: مضغوطة في مستند واحد (بعد ما نتأكد إنها بتتفك لنفس النص بالظبط)، وإلا بالشكل القديم.
-// لو اللقطة القديمة على نفس المفتاح كانت مقطّعة (_chunked)، بنمسح قطعها اليتيمة بعد نجاح الكتابة الجديدة.
-async function _writeBackupDaily(key, data, json, meta){
-  let z=null;
-  try{
-    z=await _bkGzipB64(json);
-    if(z.length>BK_SINGLE_DOC_MAX_BYTES || (await _bkGunzipB64(z))!==json) z=null;
-  }catch(e){ z=null; }
-  if(!z) return _writeBackupSet(key, data, json, meta);
-  const col=__syncDB.collection('deviceBackups');
-  let cur=null;
-  try{ const cs=await col.doc(key).get(); if(cs.exists) cur=cs.data(); }catch(e){}
-  await col.doc(key).set(Object.assign({
-    _z:1, _zd:z, _hasData:true,
-    _counts:{clients:data.clients.length, invoices:data.invoices.length, stock:data.stock.length}
-  }, meta));
-  if(cur && cur._chunked){
-    try{
-      const n=Math.min(Math.max(Number(cur._n)||0,40),200);
-      const batch=__syncDB.batch();
-      for(let slot=0;slot<2;slot++) for(let i=0;i<n;i++) batch.delete(col.doc(key+'__c'+slot+'_'+i));
-      await batch.commit();
-    }catch(e){ console.warn('daily snapshot old chunks cleanup failed (ignored):', key, e); }
-  }
-}
-// كتابة نسخة تحت مفتاح واحد. صغيرة = مستند واحد بنفس الشكل القديم بالظبط (متوافق مع أي استرجاع قديم).
-// كبيرة = قطع في مستندات منفصلة، بتتكتب في "خانة" مش المستخدمة دلوقتي وبعدها بس المستند الرئيسي يتحوّل
-// عليها — فلو الرفع وقف في النص، النسخة السليمة القديمة تفضل شغالة.
-async function _writeBackupSet(base, data, json, meta){
-  const col=__syncDB.collection('deviceBackups');
-  if(_utf8Len(json)<=BK_SINGLE_DOC_MAX_BYTES){
-    await col.doc(base).set(Object.assign({}, data, meta));
-    return;
-  }
-  let curSlot=1;
-  try{
-    const cur=await col.doc(base).get();
-    if(cur.exists){ const cd=cur.data(); if(cd && cd._chunked && (cd._slot===0||cd._slot===1)) curSlot=cd._slot; }
-  }catch(e){}
-  const slot=1-curSlot;
-  const gen=Date.now()+'_'+Math.random().toString(36).slice(2,8);
-  const parts=_bkSplit(json);
-  for(let i=0;i<parts.length;i++){
-    await col.doc(base+'__c'+slot+'_'+i).set({_gen:gen, i:i, s:parts[i]});
-  }
-  await col.doc(base).set(Object.assign({
-    _chunked:true, _n:parts.length, _slot:slot, _gen:gen, _hasData:true,
-    _counts:{clients:data.clients.length, invoices:data.invoices.length, stock:data.stock.length}
-  }, meta));
-}
-// قراءة نسخة (بتفهم الشكلين). بترجّع null لو مفيش نسخة أو لو القطع ناقصة/مش متطابقة.
-async function _readBackupSet(base){
-  const col=__syncDB.collection('deviceBackups');
-  const snap=await col.doc(base).get();
-  if(!snap.exists) return null;
-  const d=snap.data();
-  if(!d) return null;
-  if(d._z){ // لقطة يومية مضغوطة
-    try{
-      const obj=JSON.parse(await _bkGunzipB64(d._zd));
-      if(!obj || typeof obj!=='object') return null;
-      obj._savedAt=d._savedAt; obj._deviceId=d._deviceId;
-      return obj;
-    }catch(e){ return null; }
-  }
-  if(!d._chunked) return d;
-  const parts=[];
-  for(let i=0;i<d._n;i++){
-    const cs=await col.doc(base+'__c'+d._slot+'_'+i).get();
-    if(!cs.exists) return null;
-    const cd=cs.data();
-    if(!cd || cd._gen!==d._gen || typeof cd.s!=='string') return null;
-    parts.push(cd.s);
-  }
-  let obj;
-  try{ obj=JSON.parse(parts.join('')); }catch(e){ return null; }
-  if(!obj || typeof obj!=='object') return null;
-  obj._savedAt=d._savedAt; obj._deviceId=d._deviceId;
-  return obj;
-}
-
-// نسخة احتياطية صامتة تلقائية. force=true بتتخطى الدباونس (لحظات حرجة بس: فتح البرنامج، ربط جوجل).
-function pushSilentBackup(force){
-  if(!__syncDB) return;
-  if(!__dataLoaded) return;            // حارس 1: البيانات المحلية لسه متحملتش — أي رفع دلوقتي ممكن يبقى فاضي
-  if(!_hasAnyBusinessData()) return;   // حارس 2: مبنكتبش نسخة فاضية فوق نسخة حقيقية أبدًا
-  const since=Date.now()-_lastSilentPush;
-  if(!force && since<60000){
-    // آخر تعديلات جوه الدقيقة كانت بتفضل من غير نسخة لحد أول حفظ جاي — دلوقتي بنأجّلها لنهاية الدقيقة
-    if(!_bkTrail){ _bkTrail=setTimeout(function(){ _bkTrail=null; try{ pushSilentBackup(true); }catch(e){} }, 60000-since+500); }
-    return;
-  }
-  _lastSilentPush=Date.now();
-  _bkPending=_bkPayload();
-  if(!_bkRunning) _runBackupQueue();
-}
-async function _runBackupQueue(){
-  _bkRunning=true;
-  try{
-    while(_bkPending){
-      const job=_bkPending; _bkPending=null;
-      try{ await _doBackupJob(job); }catch(e){ console.warn('silent backup job error (ignored):', e); }
-    }
-  }finally{ _bkRunning=false; }
-}
-async function _doBackupJob(data){
-  const json=JSON.stringify(data);
-  const sig=json.length+':'+_quickHash(json);
-  const bases=[];
-  if(__wipeUnresolved){
-    // شكينا في مسح ومعرفناش نسترجع: أي بيانات جديدة بتتحفظ في مكان منفصل، والنسخة الأصلية فاضلة زي ما هي
-    if(__deviceId) bases.push(__deviceId+'__new');
-  }else{
-    if(__deviceId) bases.push(__deviceId);
-    if(__googleUser) bases.push('g_'+__googleUser.uid);
-  }
-  for(const base of bases){
-    if(_bkLastSig[base]===sig) continue;
-    try{ await _writeBackupSet(base, data, json, _bkMeta()); _bkLastSig[base]=sig; _diagNote('bkOk',Date.now()); }
-    catch(e){ console.warn('silent backup push failed (ignored):', base, e); _diagNote('bkErr',{t:Date.now(),c:_diagCodeOf(e)}); }
-  }
-  if(__wipeUnresolved || !bases.length) return;
-  // لقطة يومية (7 خانات بتلف حسب يوم الأسبوع) — لو النسخة الرئيسية اتبوّظت لأي سبب، عندنا آخر 7 أيام
-  const day=_bkDayKey();
-  if(DB.get('_bkHistDay')===day) return;
-  const dow=new Date().getDay();
-  let ok=true;
-  for(const base of bases){
-    try{ await _writeBackupDaily(base+'__d'+dow, data, json, _bkMeta()); }
-    catch(e){ ok=false; console.warn('daily snapshot failed (ignored):', base, e); _diagNote('bkErr',{t:Date.now(),c:'daily:'+_diagCodeOf(e)}); }
-  }
-  if(ok){ DB.set('_bkHistDay', day); _diagNote('bkDailyOk',Date.now()); }
-}
-
-// بتدوّر في كل المصادر (النسخة الرئيسية + اللقطات اليومية) وبتختار الأنسب. بتتجاهل أي نسخة فاضية.
-// الاختيار: الأحدث، إلا لو الأحدث أصغر بكتير (< نص) من أغنى نسخة — ساعتها بناخد الأغنى (حماية من نسخة
-// صغيرة اتكتبت بعد المسح).
-async function _findBestBackup(bases){
-  const found=[];
-  for(const b of bases){
-    const keys=[b].concat([0,1,2,3,4,5,6].map(i=>b+'__d'+i));
-    for(const key of keys){
-      let d=null;
-      try{ d=await _readBackupSet(key); }catch(e){ continue; }
-      if(!_backupHasRealData(d)) continue;
-      found.push({data:d, t:_bkTime(d._savedAt), score:_backupScore(d), key:key});
-    }
-  }
-  if(!found.length) return null;
-  const newest=found.reduce((a,b)=>b.t>a.t?b:a);
-  const richest=found.reduce((a,b)=>b.score>a.score?b:a);
-  return (newest.score*2<richest.score) ? richest : newest;
-}
 function _applyBackupData(data){
   clients=data.clients||[];invoices=data.invoices||[];payments=data.payments||[];stock=data.stock||[];movements=data.movements||[];
   returns=data.returns||[];suppliers=data.suppliers||[];purchases=data.purchases||[];supplierPayments=data.supplierPayments||[];
@@ -5497,284 +5285,12 @@ try{ DB.set('_delLegacySent',''); }catch(e){}
   docNumberCounters=data.docNumberCounters||{invoice:0, purchase:0, return:0, purchaseReturn:0};
   seedExpenseCategoriesIfNeeded(); // احتياطًا لو النسخة المسترجعة قديمة ومفيهاش قائمة البنود لسه
 }
-async function _recoverFromBases(bases){
-  if(!__syncDB) return false;
-  try{
-    const best=await _findBestBackup(bases.filter(Boolean));
-    if(!best) return false;
-    _applyBackupData(best.data);
-    __wipeUnresolved=false; DB.set('_wipeUnresolved',0);   // قبل save() عشان الرفع يرجع للمكان الطبيعي
-    try{ _markHadRealData(); }catch(e){}
-    save(); // نحفظها محليًا تاني عشان تفضل موجودة حتى لو النت قطع بعد كده
-    return true;
-  }catch(e){
-    console.warn('auto recover failed:', e);
-    return false;
-  }
-}
-// بيرجع true لو نجح يسترجع. key اختياري (افتراضيًا معرّف الجهاز؛ شاشة القفل بتبعت g_<uid>)
-async function _tryAutoRecover(key){
-  return _recoverFromBases([key || __deviceId]);
-}
-// ===== (BACKUP-HARDENING END) =====
-
-// بينفذ مجموعة عمليات كتابة/حذف على Firestore على دفعات (batches) بحد أقصى
-// 450 عملية للدفعة الواحدة (الحد الفعلي لفايرستور 500 - سايبين هامش أمان)،
-// عشان لو عدد السجلات المتغيرة كبير (أول مزامنة لجهاز عنده بيانات قديمة كتير
-// مثلاً) الكتابة تعدي عادي من غير ما تتكسر بسبب تخطي الحد الأقصى للدفعة.
-// أخطاء مؤقتة (حصة فايربيز خلصت / السيرفر مش متاح / مهلة): الكتابة دي تستاهل نعيد محاولتها لاحقًا.
-// أي خطأ تاني (صلاحيات، بيانات مرفوضة...) بيفضل بنفس السلوك القديم بالظبط: مفيش إعادة محاولة.
-function _isTransientSyncError(e){
-  const c=e && e.code;
-  return c==='resource-exhausted'||c==='unavailable'||c==='deadline-exceeded'||c==='aborted'||c==='internal'||c==='cancelled'||c==='unknown';
-}
-function _commitSyncOps(ops){
-  if(!ops.length) return Promise.resolve();
-  const chunks=[];
-  for(let i=0;i<ops.length;i+=450) chunks.push(ops.slice(i,i+450));
-  let p=Promise.resolve();
-  let doneChunks=0; // عدد الدفعات اللي وصلت السيرفر فعلًا (كل دفعة ذرّية: يا كلها يا ولا حاجة)
-  chunks.forEach((chunk,ci)=>{
-    p=p.then(()=>{
-      const batch=__syncDB.batch();
-      chunk.forEach(op=>{ if(op.type==='delete') batch.delete(op.ref); else if(op.opts) batch.set(op.ref, op.data, op.opts); else batch.set(op.ref, op.data); });
-      return batch.commit();
-    }).then(()=>{ doneChunks=ci+1; });
-  });
-  return p.catch(err=>{
-    // الدفعات اللي ما وصلتش السيرفر (اللي فشلت + اللي بعدها): نلغي علامة "اتبعت" بتاعتها عشان تتعاد
-    if(_isTransientSyncError(err)){
-      chunks.slice(doneChunks).forEach(ch=>ch.forEach(op=>{ if(typeof op.rollback==='function'){ try{ op.rollback(); }catch(e){} } }));
-    }
-    throw err;
-  });
-}
-
-// ============================================================
-// بيانات المستند الأساسي المتزامنة (بروفايل الشركة، الإعدادات، عدّادات الترقيم، رصيد الخزنة الافتتاحي).
-// مبدأ مهم (زي أغلب البرامج المحاسبية الكبيرة): البيانات وإعدادات الشركة مشتركة بين كل الأجهزة المربوطة،
-// لكن "هوية الجهاز" فضلة محلية بالكامل ومش بتتزامن أبدًا: الدور الحالي (مالك/الشخص 1/العامل)، PIN المالك،
-// PIN كل شخص، سؤال الأمان، التفعيل، ترتيب التبويبات، ورمز/معرّف الربط نفسه. عشان كده جهاز اتسلّم لعامل
-// يفضل على وضع العامل بصلاحياته، وجهاز المالك يفضل مالك، مهما وصل من تحديثات.
-// (تعريف صلاحيات كل دور rolePerms وأسمائه roleLabels جزء من بروفايل الشركة فبيتزامن - صاحب النشاط
-// يظبطها مرة واحدة من جهازه وتتطبق على كل الأجهزة - لكن أي جهاز بيفضل على دوره الحالي.)
-// ============================================================
-function _stableJson(v){
-  // JSON بترتيب مفاتيح ثابت - فايرستور بيرجّع حقول الـ map بترتيب مختلف عن ترتيب الإدخال المحلي، فمقارنة
-  // JSON.stringify العادية كانت بتشوف اختلاف وهمي في نفس البيانات
-  if(v===undefined || v===null) return 'null';
-  if(Array.isArray(v)) return '['+v.map(_stableJson).join(',')+']';
-  if(typeof v==='object'){
-    return '{'+Object.keys(v).filter(k=>v[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+_stableJson(v[k])).join(',')+'}';
-  }
-  return JSON.stringify(v);
-}
-function _metaGroups(){
-  return {
-    company:{companyProfile},
-    settings:{lowStockDefault,expiryAlertMonths},
-    counters:{docNumberCounters},
-    treasury:{treasuryOpening:Number(treasuryOpening)||0},
-    categories:{expenseCategories}
-  };
-}
 // حفظ بروفايل الشركة محليًا + دفعه للمزامنة فورًا. (قبل كده الأماكن اللي بتعدّل بروفايل الشركة كانت بتحفظ
 // في IndexedDB بس من غير ما تنادي المزامنة، فالتعديل كان مش بيوصل للأجهزة التانية إلا لو حصل أي حفظ تاني
 // في البرنامج - وساعات ساعات ما بيحصلش.)
 function persistCompanyProfile(){
   idbSet(KEYS.companyProfile, companyProfile);
-  try{ pushSyncSnapshot(); }catch(e){}
 }
-function _roleConfigSig(){
-  try{ return _stableJson([companyProfile.rolePerms||null, companyProfile.roleLabels||null]); }catch(e){ return ''; }
-}
-// بتطبّق بيانات المستند الأساسي الجاية من السيرفر على المتغيّرات المحلية، وبتظبط كاش "اللي على السيرفر"
-// لكل مجموعة عشان pushSyncSnapshot متبعتش حاجة لسه واصلة خلاص. بترجع true لو فيه حاجة اتغيّرت فعلًا محليًا.
-// مبتلمسش الدور الحالي (currentRole) ولا أي PIN - دول محليين في الجهاز بس.
-function _applyRootMeta(rd){
-  if(!rd) return false;
-  let changed=false;
-  const G=__syncPushedMetaGroups;
-  // بروفايل الشركة
-  if(rd.companyProfile && typeof rd.companyProfile==='object'){
-    if(_stableJson(rd.companyProfile)!==_stableJson(companyProfile)){ companyProfile=rd.companyProfile; changed=true; }
-    G.company=_stableJson({companyProfile});
-  }else{ G.company=null; }
-  // حدود التنبيه
-  const hasLow=typeof rd.lowStockDefault!=='undefined', hasExp=typeof rd.expiryAlertMonths!=='undefined';
-  if(hasLow && rd.lowStockDefault!==lowStockDefault){ lowStockDefault=rd.lowStockDefault; changed=true; }
-  if(hasExp && rd.expiryAlertMonths!==expiryAlertMonths){ expiryAlertMonths=rd.expiryAlertMonths; changed=true; }
-  G.settings=(hasLow&&hasExp)?_stableJson({lowStockDefault,expiryAlertMonths}):null;
-  // عدّادات الترقيم: بناخد الأكبر لكل نوع مستند (مبيرجعوش لورا أبدًا) - لو محلينا أعلى بيتبعت في أول حفظ جاي
-  if(rd.docNumberCounters && typeof rd.docNumberCounters==='object'){
-    const merged={...docNumberCounters};
-    Object.keys(rd.docNumberCounters).forEach(k=>{ merged[k]=Math.max(Number(merged[k])||0, Number(rd.docNumberCounters[k])||0); });
-    if(_stableJson(merged)!==_stableJson(docNumberCounters)){ docNumberCounters=merged; changed=true; }
-    G.counters=_stableJson({docNumberCounters:rd.docNumberCounters});
-  }else{ G.counters=null; }
-  // رصيد الخزنة الافتتاحي
-  if(typeof rd.treasuryOpening!=='undefined'){
-    const v=Number(rd.treasuryOpening)||0;
-    if(v!==(Number(treasuryOpening)||0)){ treasuryOpening=v; changed=true; }
-    G.treasury=_stableJson({treasuryOpening:v});
-  }else{
-    // مفيش قيمة على السيرفر (نسخة تطبيق أقدم كتبت المستند من غيرها): لو عندنا رصيد فعلي هيتبعت، لو صفر مفيش داعي
-    G.treasury=Number(treasuryOpening)?null:_stableJson({treasuryOpening:0});
-  }
-  // بنود المصاريف الجاهزة: دمج (union) مش استبدال - أي بند ضافه أي جهاز يفضل موجود حتى لو
-  // جهاز تاني حدّث في نفس اللحظة تقريبًا وعنده نسخة أقدم من القائمة (نفس فلسفة عدّادات الترقيم
-  // فوق: بنجمع مش بنستبدل، عشان محدش يخسر بند حد تاني ضافه من جهاز مختلف)
-  if(Array.isArray(rd.expenseCategories)){
-    const merged=[...expenseCategories];
-    const existing=new Set(merged.map(c=>String(c).trim().toLowerCase()));
-    rd.expenseCategories.forEach(c=>{
-      const v=String(c).trim();
-      if(v && !existing.has(v.toLowerCase())){ merged.push(v); existing.add(v.toLowerCase()); }
-    });
-    if(_stableJson(merged)!==_stableJson(expenseCategories)){ expenseCategories=merged; changed=true; }
-    G.categories=_stableJson({expenseCategories:rd.expenseCategories});
-  }else{ G.categories=null; }
-  return changed;
-}
-// تحديث أجزاء الشاشة اللي بتتأثر ببيانات الشركة/الإعدادات بعد ما توصل من جهاز تاني (شريط بيانات الشركة،
-// قايمة "المزيد" لتاب الكاشير، وأزرار/شاشات الدور الحالي لو تعريف الصلاحيات أو الأسماء اتغيّر) - كل ده من
-// غير أي تغيير في دور الجهاز نفسه. roleSigBefore=null معناها "اعتبره اتغيّر".
-function _refreshAfterMetaSync(roleSigBefore){
-  try{ renderCompanyBar(); }catch(e){}
-  try{ syncTabsBarStickyTop(); }catch(e){}
-  try{ renderMoreTabsList(); }catch(e){}
-  try{
-    if(roleSigBefore===null || roleSigBefore!==_roleConfigSig()){
-      if(isRestrictedRole()){
-        _applyRoleUI();
-        // لو المالك شال من صلاحيات الجهاز ده الشاشة المفتوحة دلوقتي، بنرجّعه لأول شاشة مسموحة (إلا لو في نص فورم)
-        const allowed=roleAllowedTabs();
-        if(allowed.length && !allowed.includes(currentTab) && !isFormInProgress()) switchTab(allowed[0]);
-      }else{
-        _updateHandoverBtnVisibility();
-      }
-    }
-  }catch(e){}
-}
-
-// بيبعت السجلات اللي اتغيّرت فعليًا بس (إضافة/تعديل) من آخر مرة اتزامنت بنجاح،
-// وبيمسح على السيرفر أي سجل اتسجل حذفه محليًا (عن طريق recordDeletion) ولسه
-// معملوش حذفه هناك. كل سجل بيتكتب في مستنده المستقل جوه الكولكشن الفرعي بتاعه
-// (workspaces/{syncCode}/{النوع}/{id}) - مش في مستند واحد ضخم فيه كل حاجة زي
-// قبل كده. الفايدة: جهازين يحفظوا سجلين مختلفين في نفس اللحظة تقريبًا من غير
-// ما أي واحد فيهم يمسح تعديل التاني بالغلط (كل سجل مستقل تمامًا عن الباقي).
-let __syncPushRetryTimer = null, __syncPushRetryAttempt = 0;
-function _scheduleSyncPushRetry(){
-  if(__syncPushRetryTimer) return;
-  const n = ++__syncPushRetryAttempt;
-  const delay = Math.min(30000 * Math.pow(2, n-1), 600000); // 30 ثانية ثم بنضاعف لحد 10 دقايق
-  __syncPushRetryTimer = setTimeout(()=>{ __syncPushRetryTimer=null; try{ pushSyncSnapshot(); }catch(e){} }, delay);
-}
-function pushSyncSnapshot(){
-  if(!syncEnabled || !syncCode || !__syncDB || !__syncPushReady) return;
-  try{
-    const ops=[];
-    const _codeAtPush=syncCode;
-    const _legacyPass=(DB.get('_delLegacySent')||'')!==_codeAtPush; // لسه ما بعتناش الحذف القديم لرمز الربط ده من الجهاز ده
-    const _dm=_delAtLoad(), _lim=Date.now()-SYNC_DEL_RESEND_DAYS*86400000;
-    let _legacySentNow=false;
-    const map=getSyncArrayMap();
-    const wsRef=__syncDB.collection('workspaces').doc(syncCode);
-    SYNC_ARRAY_KEYS.forEach(key=>{
-      const arr=map[key]||[];
-      const cache=__syncPushedSnapshot[key] || (__syncPushedSnapshot[key]=new Map());
-      arr.forEach(item=>{
-        if(!item || !item.id) return;
-        const json=JSON.stringify(item);
-        if(cache.get(item.id)===json) return; // زي ما هو على السيرفر بالظبط - مفيش داعي نكتبه تاني
-        // نقطة 11 (حماية من تعارض التعديلات): محتوى السجل اتغيّر فعليًا عن آخر نسخة نعرف إنها
-        // وصلت السيرفر - قبل ما نبعته، بنختم عليه رقم نسخة متزايد (_v) + وقت التعديل + هوية
-        // الجهاز، عشان أي جهاز تاني يستلم السجل ده بعدين يقدر يكتشف لو هو كان بيعدّل نفس السجل
-        // في نفس الوقت تقريبًا (تعارض حقيقي) بدل ما يستبدله من غير ما حد ينتبه - راجع
-        // _isSyncConflict() و applyIncomingChanges() تحت.
-        const prevCached=cache.get(item.id);
-        item._v=(Number(item._v)||0)+1;
-        item._updatedAt=Date.now();
-        item._updatedBy=__deviceId;
-        const pushedJson=JSON.stringify(item);
-        // لو الكتابة فشلت فشل مؤقت: نرجّع كاش المقارنة لحاله القديم عشان السجل يتبعت تاني (مش يتعتبر اتبعت).
-        // ما بنرجّعش _v/_updatedBy للسجل نفسه: ختم "ده تعديلي أنا" هو اللي بيحميه من الكتابة فوقه لو جه تحديث من جهاز تاني.
-        ops.push({ref:wsRef.collection(key).doc(String(item.id)), type:'set', data:item, rollback:()=>{
-          if(cache.get(item.id)===pushedJson){ if(prevCached===undefined) cache.delete(item.id); else cache.set(item.id, prevCached); }
-        }});
-        cache.set(item.id, pushedJson);
-      });
-      const delSet=__syncPushedDeletions[key] || (__syncPushedDeletions[key]=new Set());
-      (deletedIds[key]||[]).forEach(id=>{
-        if(delSet.has(id)) return;
-        const _t=(_dm[key]||{})[id];
-        if(!(_t>=_lim)){            // حذف قديم (من غير تاريخ حديث): بيتبعت مرة أخيرة بس في أول مرور بعد التحديث
-          if(!_legacyPass) return;
-          _legacySentNow=true;
-        }
-        ops.push({ref:wsRef.collection(key).doc(String(id)), type:'delete', rollback:()=>{ delSet.delete(id); }});
-        delSet.add(id);
-        cache.delete(id);
-      });
-    });
-    // بيانات صغيرة (بروفايل الشركة والإعدادات العامة ورصيد الخزنة الافتتاحي) بتتحدث في المستند الأساسي نفسه.
-    // كل مجموعة (company / settings / counters / treasury) بتتقارن وبتتبعت لوحدها، وبنستخدم mergeFields عشان
-    // الكتابة تستبدل الحقول اللي اتغيّرت بس - جهاز عدّل عدّاد الفواتير مثلاً مش هيرجّع بروفايل الشركة
-    // بنسخته هو (اللي ممكن تكون قديمة) فوق نسخة جهاز تاني حدّثها.
-    const metaGroups=_metaGroups();
-    const metaData={}, metaFields=[], metaChanged=[];
-    Object.keys(metaGroups).forEach(g=>{
-      const json=_stableJson(metaGroups[g]);
-      if(__syncPushedMetaGroups[g]===json) return;
-      // رصيد افتتاحي صفر ولسه مفيش حاجة اتستلمت/اتبعتت بخصوصه = مفيش داعي نكتب صفر على السيرفر
-      // (الغياب هناك معناه صفر)، ده بيمنع جهاز جديد يمسح رصيد جهاز تاني بالغلط.
-      if(g==='treasury' && __syncPushedMetaGroups[g]==null && !Number(treasuryOpening)){ __syncPushedMetaGroups[g]=json; return; }
-      // قائمة بنود فاضية (حالة نادرة جدًا: جهاز لسه ما خلصش تجهيز أول تحميل) ولسه مفيش
-      // كاش محلي معروف = مفيش داعي نمسح قائمة جهاز تاني على السيرفر بقائمة فاضية بالغلط
-      if(g==='categories' && __syncPushedMetaGroups[g]==null && (!Array.isArray(expenseCategories)||expenseCategories.length===0)){ __syncPushedMetaGroups[g]=json; return; }
-      Object.assign(metaData, metaGroups[g]);
-      Object.keys(metaGroups[g]).forEach(f=>metaFields.push(f));
-      metaChanged.push([g,json]);
-    });
-    if(metaChanged.length){
-      metaData._updatedBy=__deviceId;
-      metaData._updatedAt=(typeof firebase!=='undefined' && firebase.firestore && firebase.firestore.FieldValue)
-        ? firebase.firestore.FieldValue.serverTimestamp() : Date.now();
-      metaData._schemaVersion=2;
-      const prevMeta={};
-      metaChanged.forEach(([g])=>{ prevMeta[g]=__syncPushedMetaGroups[g]; });
-      ops.push({ref:wsRef, type:'set', data:metaData, opts:{mergeFields:[...metaFields,'_updatedBy','_updatedAt','_schemaVersion']}, rollback:()=>{
-        metaChanged.forEach(([g,json])=>{
-          if(__syncPushedMetaGroups[g]===json){ if(prevMeta[g]===undefined) delete __syncPushedMetaGroups[g]; else __syncPushedMetaGroups[g]=prevMeta[g]; }
-        });
-      }});
-      metaChanged.forEach(([g,json])=>{ __syncPushedMetaGroups[g]=json; });
-    }
-    if(!ops.length) return;
-    _commitSyncOps(ops).then(()=>{ __syncPushRetryAttempt=0; _diagNote('pushOk',Date.now()); if(_legacySentNow){ DB.set('_delLegacySent', _codeAtPush); try{ _pruneDeletedIds(); }catch(e){} } }).catch(e=>{
-      console.warn('sync push failed:', e);
-      _diagNote('pushErr',{t:Date.now(),c:_diagCodeOf(e)});
-      if(_isTransientSyncError(e)) _scheduleSyncPushRetry();
-    });
-  }catch(e){ console.warn('sync push error (ignored):', e); }
-}
-
-// ============================================================
-// مرحلة 7: مزامنة تلقائية بالكامل في الخلفية (من غير بانر ولا نافذة
-// تأكيد تتدوس عليها كل شوية) - دي أول مرة التطبيق فعليًا بيطبق بيانات
-// جهاز تاني لوحده من غير ما ينتظر منك أي فعل. اتعملت بعد ما جرّبنا كل
-// حاجة يدوي (مراحل 4-6) وتأكدنا إنها شغالة صح مع بيانات حقيقية.
-//
-// إجراء أمان واحد بس فاضل: لو إنت دلوقتي بتكتب في فورم (حقل تكست
-// متفوكس عليه) وقت وصول تحديث، إحنا بنطبق ونحفظ التحديث في الخلفية
-// عادي، بس مش بنعمل render() فورًا عشان ميمسحش اللي إنت بتكتبه دلوقتي
-// - أول ما تخلص وتحفظ/تنقل تاب، الشاشة هتبقى محدّثة تلقائي زي العادة.
-//
-// مرحلة 8: مزامنة الحذف بنظام "سجل حذف" (deletion log) بدل التخمين من
-// الغياب. كل فانكشن حذف في التطبيق (عميل، فاتورة، منتج...) بقى بيسجل
-// الـ id بتاعه في deletedIds قبل ما يشيله من مصفوفته - السجل ده بيتزامن
-// زي باقي البيانات، وأي جهاز تاني يستلمه بيمسح نفس العناصر عنده. آمن
-// لأنه معتمد على إشارة صريحة إن العنصر اتمسح فعلًا، مش على الاستنتاج.
 // ============================================================
 function isUserActivelyTyping(){
   const el=document.activeElement;
@@ -5798,245 +5314,8 @@ function isFormInProgress(){
     settlingCheckId!==null);
 }
 
-// بتاخد نسخة كاملة جاية من السيرفر، تحسب الفرق (إضافة/تعديل/حذف)،
-// تطبقه، تحفظه محليًا، وترجّع للشاشة تعكسه فورًا (إلا لو إنت مشغول
-// بالكتابة، أو فاتح فورم إدخال لسه ماحفظتوش، دلوقتي). دي نفس المنطق
-// اللي كان بيتعمل يدوي بعد تأكيدك، دلوقتي بيحصل لوحده
-function applyRemoteSnapshot(remoteData){
-  const {additions,updates,addCount,updCount}=computeIncomingChanges(remoteData);
-  const delCount=applyIncomingDeletions(remoteData.deletedIds);
-  const total=addCount+updCount+delCount;
-  if(total===0) return {addCount:0,updCount:0,delCount:0,total:0};
-  applyIncomingChanges(additions,updates);
-  save();
-  if(!isUserActivelyTyping() && !isFormInProgress()) render();
-  return {addCount,updCount,delCount,total};
-}
-
-let __syncListenerActive = false;
-let __syncListenerGen = 0; // رقم دورة الاستماع الحالية - عشان أي إعادة محاولة قديمة (بعد إيقاف الربط/تغيير الرمز) متشتغلش بالغلط
-// بيبدأ استماع لحظي مستقل لكل نوع سجل (كولكشن فرعي) على حدة، بدل استماع واحد
-// لمستند ضخم. أول "لقطة" (snapshot) من كل كولكشن هي نفسها بتمثل التحميل الأولي
-// (بديل القراءة اليدوية المنفصلة اللي كانت موجودة قبل كده) - بنستخدمها عشان
-// ندمج أي بيانات موجودة على السيرفر من جهاز تاني، ونجهز بيها كاش المقارنة اللي
-// pushSyncSnapshot محتاجه. أي "لقطة" بعد كده = تحديث حقيقي جديد وصل من جهاز تاني.
-function startSyncListener(){
-  if(!syncEnabled || !syncCode || !__syncDB || __syncListenerActive) return;
-  __syncListenerActive = true;
-  const wsRef = __syncDB.collection('workspaces').doc(syncCode);
-  // مفاتيح لسه مستنيين أول لقطة منها (المستند الأساسي '__root' كمان جزء من الانتظار - عشان جهاز جديد متبعتش
-  // بروفايل شركة/إعدادات فاضية على السيرفر قبل ما يشوف اللي عليه الأول)
-  const pendingKeys = new Set([...SYNC_ARRAY_KEYS,'__root']);
-  // حماية من الرفع فوق بيانات السيرفر: لو التحميل الأولي لأي كولكشن فشل (حصة فايربيز خلصت، صلاحيات، إلخ)
-  // مبنعتبرهوش "اتحمّل" ومبنفتحش الرفع (__syncPushReady بيفضل false) - وإلا الجهاز كان هيرفع نسخته المحلية كلها
-  // فوق السيرفر من غير ما يشوف اللي عليه، وممكن يكتب نسخة قديمة فوق تعديلات أحدث من جهاز تاني.
-  // بدل كده بنعيد محاولة الاستماع للكولكشن اللي فشل بس (15 ثانية ثم بنضاعف لحد 10 دقايق).
-  const _myGen = ++__syncListenerGen, _myCode = syncCode;
-  const _retryAttempts = {};
-  const _retryInitial = (id, fn)=>{
-    const n = _retryAttempts[id] = (_retryAttempts[id]||0) + 1;
-    const delay = Math.min(15000 * Math.pow(2, n-1), 600000);
-    setTimeout(()=>{
-      if(!__syncListenerActive || _myGen!==__syncListenerGen || !syncEnabled || syncCode!==_myCode) return;
-      try{ fn(); }catch(e){ console.warn('sync retry error (ignored):', e); _retryInitial(id, fn); }
-    }, delay);
-  };
-  const _finishInitialLoadIfReady = ()=>{
-    if(pendingKeys.size>0 || __syncPushReady) return;
-    __syncPushReady = true;
-    save();
-    if(!isUserActivelyTyping() && !isFormInProgress()) render();
-    _refreshAfterMetaSync(null); // بيانات الشركة اللي وصلت في أول تحميل لازم تظهر فورًا في الشريط والقوايم
-    pushSyncSnapshot(); // سجلات محلية مكانتش على السيرفر (جهاز بيدخل بربط لأول مرة) تتبعت دلوقتي
-    try{ _pruneDeletedIds(); }catch(e){}
-    _diagNote('loadOk',Date.now());
-  };
-  try{
-    const _attachKey = (key, plain)=>{
-      let firstSnapshotForKey = true;
-      // سجل الحذف والتعديل (auditLog) بيكبر مع كل عملية على السيرفر ومفيش حاجة بتمسحه، والتطبيق أصلًا بيحتفظ بآخر 500 بس محليًا.
-      // فبدل ما كل جهاز يقرا السجل كله (ويتحاسب عليه) عند كل فتح، بنقرا آخر 500 بس (orderBy ts). لو الاستعلام نفسه اترفض
-      // لسبب دائم (مثلًا فهرس) بنرجع للاستماع الكامل القديم (plain) من غير ما نوقف المزامنة.
-      const _auditWin = (key==='auditLog' && !plain);
-      const _colRef = _auditWin ? wsRef.collection(key).orderBy('ts','desc').limit(500) : wsRef.collection(key);
-      const unsub = _colRef.onSnapshot({includeMetadataChanges:true}, snapshot=>{
-        if(SYNC_REQUIRE_SERVER_FIRST && firstSnapshotForKey && snapshot.metadata && snapshot.metadata.fromCache) return; // لسه من الكاش: نستنى السيرفر
-        const map = getSyncArrayMap();
-        const localById = new Map((map[key]||[]).filter(x=>x&&x.id).map(x=>[x.id,x]));
-        const cache = __syncPushedSnapshot[key] || (__syncPushedSnapshot[key]=new Map());
-        const additions=[], updates=[], removedIds=[];
-        // أول لقطة مقبولة = كل المستندات (مش بس الفرق عن لقطة الكاش اللي اتجاهلناها). بدون كاش محفوظ ده نفس docChanges بالظبط.
-        const _changes = (firstSnapshotForKey && Array.isArray(snapshot.docs)) ? snapshot.docs.map(d=>({type:'added', doc:d})) : snapshot.docChanges();
-        _changes.forEach(change=>{
-          if(!firstSnapshotForKey && change.doc.metadata.hasPendingWrites) return; // كتابتنا إحنا لسه معلقة، مش تحديث حقيقي من برا
-          if(_auditWin && change.type==='removed') return; // خروج سجل قديم من نافذة آخر 500 مش حذف حقيقي (مفيش ميزة بتمسح سجلات السجل)
-          if(change.type==='removed'){
-            cache.delete(change.doc.id);
-            if(!firstSnapshotForKey) removedIds.push(change.doc.id);
-            return;
-          }
-          const r = change.doc.data();
-          cache.set(change.doc.id, JSON.stringify(r));
-          const l = localById.get(r.id);
-          if(!l) additions.push(r);
-          else if(JSON.stringify(l)!==JSON.stringify(r)) updates.push(r);
-        });
-        if(additions.length||updates.length){
-          const add={}, upd={};
-          if(additions.length) add[key]=additions;
-          if(updates.length) upd[key]=updates;
-          applyIncomingChanges(add, upd, firstSnapshotForKey);
-        }
-        removedIds.forEach(id=>{
-          const arr=getSyncArrayMap()[key];
-          const idx=(arr||[]).findIndex(x=>x&&x.id===id);
-          if(idx>-1) arr.splice(idx,1);
-        });
-        if(firstSnapshotForKey){
-          firstSnapshotForKey=false;
-          pendingKeys.delete(key);
-          _finishInitialLoadIfReady();
-        }else if(additions.length||updates.length||removedIds.length){
-          save();
-          if(!isUserActivelyTyping() && !isFormInProgress()) render();
-        }
-      }, err=>{
-        console.warn('sync listen error ('+key+'):', err);
-        _diagNote('listenErr',{t:Date.now(),c:key+':'+_diagCodeOf(err)});
-        if(_auditWin && firstSnapshotForKey && !_isTransientSyncError(err)){ _attachKey(key, true); return; }
-        if(firstSnapshotForKey){
-          // فشل قبل أول تحميل: الكولكشن يفضل "مستني" (الرفع مقفول) ونعيد المحاولة لاحقًا
-          _retryInitial(key, ()=>_attachKey(key));
-          return;
-        }
-        // خطأ بعد ما التحميل الأولي خلص: نفس السلوك القديم بالظبط
-        pendingKeys.delete(key);
-        _finishInitialLoadIfReady();
-      });
-      __syncSubListeners.push(unsub);
-    };
-    SYNC_ARRAY_KEYS.forEach(key=>_attachKey(key));
-    // استماع لتحديثات بروفايل الشركة والإعدادات العامة ورصيد الخزنة الافتتاحي (المستند الأساسي الصغير)
-    const _attachRoot = ()=>{
-    let rootFirstSnapshot = true, lastRootJson = null;
-    const unsubRoot = wsRef.onSnapshot({includeMetadataChanges:true}, doc=>{
-      if(SYNC_REQUIRE_SERVER_FIRST && rootFirstSnapshot && doc.metadata && doc.metadata.fromCache) return; // لسه من الكاش: نستنى السيرفر
-      let _rj=null; try{ _rj=JSON.stringify(doc.exists?doc.data():null); }catch(e){}
-      const _rootSame=(!rootFirstSnapshot && _rj!==null && _rj===lastRootJson); // حدث metadata بس (البيانات نفسها ما اتغيرتش)
-      lastRootJson=_rj;
-      if(rootFirstSnapshot){
-        rootFirstSnapshot=false;
-        if(doc.exists) _applyRootMeta(doc.data());
-        // الحفظ وتحديث الشاشة بيتعملوا مرة واحدة في _finishInitialLoadIfReady بعد ما كل الكولكشنز توصل
-        pendingKeys.delete('__root');
-        _finishInitialLoadIfReady();
-        return;
-      }
-      if(_rootSame) return;
-      if(!doc.exists || doc.metadata.hasPendingWrites) return;
-      const sigBefore=_roleConfigSig();
-      if(_applyRootMeta(doc.data())){
-        save();
-        _refreshAfterMetaSync(sigBefore);
-        if(!isUserActivelyTyping() && !isFormInProgress()) render();
-      }
-    }, err=>{
-      console.warn('sync root listen error:', err);
-      _diagNote('listenErr',{t:Date.now(),c:'root:'+_diagCodeOf(err)});
-      if(rootFirstSnapshot){ _retryInitial('__root', ()=>_attachRoot()); return; }
-      pendingKeys.delete('__root');
-      _finishInitialLoadIfReady();
-    });
-    __syncSubListeners.push(unsubRoot);
-    };
-    _attachRoot();
-  }catch(e){
-    console.warn('sync listener setup failed (ignored):', e);
-    __syncListenerActive = false; // نسمح بمحاولة تانية لاحقًا (مثلاً لما النت يرجع)
-  }
-}
-
-// مزامنة يدوية كاملة (زرار الطوارئ): بتقرا كل كولكشن فرعي بالكامل مرة واحدة
-// وتدمج أي حاجة جديدة/متغيّرة مش وصلت لسه عن طريق الاستماع اللحظي (مثلاً لو
-// الاستماع كان متقطع بسبب نت ضعيف). ما بتلمسش أي سجل مش موجود أصلاً في الرد -
-// الحذف بيتم بس عن طريق أحداث 'removed' من الاستماع اللحظي نفسه.
-async function _pullAllSyncData(){
-  const wsRef = __syncDB.collection('workspaces').doc(syncCode);
-  const additions={}, updates={};
-  let addCount=0, updCount=0;
-  for(const key of SYNC_ARRAY_KEYS){
-    let snap;
-    if(key==='auditLog'){
-      try{ snap = await wsRef.collection(key).orderBy('ts','desc').limit(500).get({source:'server'}); }
-      catch(e){ snap = await wsRef.collection(key).get({source:'server'}); }
-    }else{
-      snap = await wsRef.collection(key).get({source:'server'});
-    }
-    const map = getSyncArrayMap();
-    const localById = new Map((map[key]||[]).filter(x=>x&&x.id).map(x=>[x.id,x]));
-    const cache = __syncPushedSnapshot[key] || (__syncPushedSnapshot[key]=new Map());
-    const newItems=[], changedItems=[];
-    snap.forEach(doc=>{
-      const r = doc.data();
-      cache.set(doc.id, JSON.stringify(r));
-      const l = localById.get(r.id);
-      if(!l){ newItems.push(r); }
-      else if(JSON.stringify(l)!==JSON.stringify(r)){ changedItems.push(r); }
-    });
-    if(newItems.length){ additions[key]=newItems; addCount+=newItems.length; }
-    if(changedItems.length){ updates[key]=changedItems; updCount+=changedItems.length; }
-  }
-  if(addCount||updCount){ const kept=applyIncomingChanges(additions,updates,true)||0; updCount-=kept; }
-  let metaChanged=false;
-  const rootDoc = await wsRef.get({source:'server'});
-  if(rootDoc.exists){
-    const sigBefore=_roleConfigSig();
-    metaChanged=_applyRootMeta(rootDoc.data());
-    if(metaChanged) _refreshAfterMetaSync(sigBefore);
-  }
-  if(addCount||updCount||metaChanged) save();
-  return {addCount,updCount,metaChanged,total:addCount+updCount};
-}
-
-// ============================================================
-// مرحلة 5: استلام وتطبيق التحديثات الحقيقية (يدوي بالمرحلة دي)
-// دلوقتي أول مرة بنلمس بيانات حقيقية جاية من جهاز تاني. عشان كده
-// المرحلة دي "يدوية" فقط (زرار بتضغط عليه إنت بنفسك بعد ما تشوف
-// ملخص اللي هيتغيّر).
-//
-// مهم: إحنا مش بنستخدم فانكشنز الإضافة العادية (addClient, saveInvoice
-// ...) عشان دي بترحّل قيود محاسبية وحركات مخزون تلقائيًا - لو
-// استخدمناها هنا هيحصل ترحيل مزدوج لعملية اتسجلت خلاص على الجهاز
-// التاني. بدل كده بنحقن العناصر الجاهزة زي ما هي (بكل تفاصيلها
-// المحاسبية اللي اتسجلت هناك) مباشرة في المصفوفات المحلية.
-//
-// مرحلة 6: إضافة اكتشاف وتطبيق "التعديلات" على عناصر موجودة بالفعل
-// (مش بس العناصر الجديدة زي المرحلة اللي فاتت). التعديل بيتطبق بنظام
-// last-write-wins (بناخد النسخة الجاية من السيرفر زي ما هي) - القرار
-// الأصلي كان تجاهل أي منطق تعارض تمامًا لأن احتمال إن جهازين يعدّلوا
-// نفس العنصر بالظبط في نفس اللحظة تقريبًا كان شبه معدوم. **نقطة 11:**
-// بعد مراجعة أمان المزامنة، اتضاف اكتشاف تعارض فعلي فوق last-write-wins
-// دي (مش بديل عنها): كل سجل بيتختم برقم نسخة (_v) وهوية آخر جهاز عدّله
-// وقت الحفظ (pushSyncSnapshot)، ولو تحديث واصل هنا لقى إن آخر تعديل
-// محلي لنفس السجل كان من الجهاز ده نفسه وبنسخة مش أقدم من الواصلة،
-// بيتسجل تعارض في سجل الحذف والتعديل ويظهر تنبيه - عشان الاستبدال
-// يحصل مع تنبيه مش من غير ما حد ينتبه. شوف _isSyncConflict() و
-// applyIncomingChanges() تحت.
-// **الحذف بقى بيتزامن دلوقتي (مرحلة 8) بنظام سجل حذف صريح - شوف الشرح
-// فوق عند مرحلة 8. الفقرة دي فضلت هنا كأرشيف لسبب القرار الأصلي.**
-// ============================================================
 const SYNC_ARRAY_KEYS=['clients','invoices','payments','stock','movements','returns','suppliers','purchases','supplierPayments','purchaseReturns','expenses','productions','checksPayable','checksReceivable','bankAccounts','bankTransactions','subStock','subTransfers','walletTransactions','subCashTx','chartOfAccounts','journalEntries','repNotes','clientNotes','heldInvoices','heldPurchases','auditLog'];
 
-const SYNC_ARRAY_LABELS={
-  clients:'عملاء', invoices:'فواتير مبيعات', payments:'تحصيلات', stock:'أصناف',
-  movements:'حركات مخزون', returns:'مرتجعات مبيعات', suppliers:'موردين',
-  purchases:'فواتير مشتريات', supplierPayments:'مدفوعات موردين',
-  purchaseReturns:'مرتجعات مشتريات', expenses:'مصاريف', productions:'عمليات تصنيع',
-  checksPayable:'شيكات دفع', checksReceivable:'شيكات قبض', bankAccounts:'حسابات بنكية', bankTransactions:'حركات بنكية', subStock:'أصناف المخزن الفرعي', subTransfers:'تحويلات المخزن الفرعي', walletTransactions:'حركات فودافون كاش', subCashTx:'حركات الخزنة الفرعية',
-  chartOfAccounts:'دليل حسابات', journalEntries:'قيود يومية', repNotes:'ملاحظات المندوب',
-  clientNotes:'ملاحظات عملاء', heldInvoices:'فواتير معلقة', heldPurchases:'مشتريات معلقة',
-  auditLog:'سجل حذف وتعديل'
-}; // مستخدمة لو حبينا نبني شاشة سجل مزامنة تفصيلية لاحقًا
 
 // بتسجل id عنصر اتمسح في سجل الحذف (dedup) - بتتنادى من كل فانكشن حذف
 // في التطبيق قبل ما يشيل العنصر من مصفوفته
@@ -6076,301 +5355,6 @@ function logActivity(action, entityLabel, itemName, detail){
   auditLog.unshift({id:uid(), ts:Date.now(), action, entityLabel, itemName:itemName||'', detail:detail||'', ..._devField()});
   if(auditLog.length>500) auditLog.length=500;
 }
-
-// الـ arrays دي متعرّفة بـ let منفصلة على مستوى الملف مش object واحد،
-// فالفانكشن دي بترجع مرجع مباشر لكل واحدة فيهم (نفس الـ array الأصلي
-// بالظبط، مش نسخة) عشان أي push عليها يأثر على المتغير الحقيقي فورًا
-function getSyncArrayMap(){
-  return {clients,invoices,payments,stock,movements,returns,suppliers,purchases,
-    supplierPayments,purchaseReturns,expenses,productions,checksPayable,
-    checksReceivable,bankAccounts,bankTransactions,subStock,subTransfers,walletTransactions,subCashTx,chartOfAccounts,journalEntries,repNotes,clientNotes,heldInvoices,heldPurchases,auditLog};
-}
-
-// بيقارن البيانات الجاية من السيرفر بالبيانات المحلية، وبيرجع نوعين:
-// - additions: عناصر الـ id بتاعها مش موجود محليًا خالص (جديدة)
-// - updates: عناصر موجودة محليًا بنفس الـ id بس محتواها مختلف (اتعدّلت)
-// الحذف (عنصر موجود محليًا ومش موجود في نسخة السيرفر) متعمد إننا
-// متلمسهوش هنا - راجع الشرح في التعليق فوق
-function computeIncomingChanges(remoteData){
-  const map=getSyncArrayMap();
-  const additions={}, updates={};
-  let addCount=0, updCount=0;
-  SYNC_ARRAY_KEYS.forEach(key=>{
-    const localArr=map[key]||[];
-    const remoteArr=Array.isArray(remoteData[key])?remoteData[key]:[];
-    const localById=new Map(localArr.filter(x=>x&&x.id).map(x=>[x.id,x]));
-    const newItems=[], changedItems=[];
-    remoteArr.forEach(r=>{
-      if(!r||!r.id) return;
-      const l=localById.get(r.id);
-      if(!l){ newItems.push(r); }
-      else if(JSON.stringify(l)!==JSON.stringify(r)){ changedItems.push(r); }
-    });
-    if(newItems.length){ additions[key]=newItems; addCount+=newItems.length; }
-    if(changedItems.length){ updates[key]=changedItems; updCount+=changedItems.length; }
-  });
-  return {additions,updates,addCount,updCount};
-}
-
-// بتاخد سجل الحذف الجاي من جهاز تاني وتمسح أي عنصر لسه موجود عندنا
-// بنفس الـ id، وتحدّث سجل الحذف المحلي عشان نعرف إننا استلمناه ومنعيدوش تاني
-function applyIncomingDeletions(remoteDeletedIds){
-  if(!remoteDeletedIds) return 0;
-  const map=getSyncArrayMap();
-  let count=0;
-  Object.keys(remoteDeletedIds).forEach(key=>{
-    const arr=map[key]; if(!arr) return;
-    const ids=remoteDeletedIds[key]||[];
-    if(!deletedIds[key]) deletedIds[key]=[];
-    ids.forEach(id=>{
-      if(!id) return;
-      const idx=arr.findIndex(x=>x&&x.id===id);
-      if(idx>-1){ arr.splice(idx,1); count++; }
-      if(!deletedIds[key].includes(id)) deletedIds[key].push(id);
-    });
-  });
-  return count;
-}
-
-// نقطة 11 (حماية من تعارض التعديلات): بنعتبرها "تعارض حقيقي" بس لو آخر حد عدّل السجل ده محليًا
-// كان الجهاز ده نفسه (_updatedBy) وبرقم نسخة مش أقدم من النسخة الواصلة من السيرفر (_v) - يعني
-// الجهازين عدّلوا نفس السجل من نفس نقطة البداية تقريبًا من غير ما أي واحد فيهم ياخد تعديل التاني
-// في الاعتبار. لو آخر تعديل محلي كان هو نفسه جاي من مزامنة قبل كده (مش من مستخدم الجهاز ده)، أو لو
-// نسخته أقدم من الواصلة، يبقى التحديث طبيعي ومتسلسل مش تعارض. سجلات قديمة (من قبل إضافة الميزة
-// دي) مفيهاش _v/_updatedBy فبترجع false هنا زي بالظبط السلوك اللي كان قبل كده (توافق للخلف).
-function _isSyncConflict(local, remote){
-  return !!local && local._updatedBy===__deviceId && (Number(local._v)||0)>=(Number(remote._v)||0);
-}
-// حماية من فقد تعديل محلي: في التحميل الأولي / السحب اليدوي (skipConflictDetection) نسخة السيرفر ممكن تبقى أقدم من تعديل
-// عملناه على الجهاز ده ولسه ما وصلش السيرفر (اتعمل أوفلاين وقفلنا التطبيق قبل الرفع، أو الرفع فشل). قبل كده كانت بتستبدله
-// بنسخة السيرفر الأقدم وتضيع التعديل. دلوقتي بنسيب السجل المحلي لو: آخر تعديل عليه من الجهاز ده + رقم نسخته (_v) أكبر
-// من اللي على السيرفر + وقت تعديله (_updatedAt) مش أقدم. بعدها pushSyncSnapshot هيرفعه لأن كاش المقارنة فيه نسخة السيرفر.
-// أي حالة تانية (نسخة السيرفر أحدث أو مساوية، سجل قديم من غير _v، جهاز تاني) = نفس السلوك القديم بالظبط.
-function _isLocalNewerUnsynced(local, remote){
-  if(!local || local._updatedBy!==__deviceId) return false;
-  // سجل اتستورد من ملف على الجهاز ده بعد آخر تعديل على السيرفر: الاستيراد هو اللي بيكسب (مش بيتكتب فوقه بنسخة سيرفر أقدم)
-  if((Number(local._impAt)||0) > (Number(remote._updatedAt)||0)) return true;
-  return (Number(local._v)||0) > (Number(remote._v)||0)
-    && (Number(local._updatedAt)||0) >= (Number(remote._updatedAt)||0);
-}
-// بعد استيراد ملف على جهاز مربوط: السجلات المختلفة عن نسخة السيرفر بنختمها "اتعدلت دلوقتي من الجهاز ده" (_impAt) عشان تتبعت وما تتكتبش فوقها
-// نسخة سيرفر أقدم في أول تحميل. مفيش ربط = مفيش حاجة بتتعمل. (السجلات اللي مش في الملف بتفضل زي ما هي على السيرفر.)
-function _stampImportedForSync(){
-  if(!syncEnabled || !syncCode) return;
-  const now=Date.now(), map=getSyncArrayMap();
-  SYNC_ARRAY_KEYS.forEach(key=>{
-    const cache=__syncPushedSnapshot[key];
-    (map[key]||[]).forEach(it=>{
-      if(!it || !it.id) return;
-      if(cache && cache.get(it.id)===JSON.stringify(it)) return; // مطابق للسيرفر: مفيش داعي
-      it._updatedBy=__deviceId; it._updatedAt=now; it._impAt=now;
-    });
-  });
-}
-// اسم قصير مفهوم للسجل عشان يتعرض في سجل الحذف والتعديل عند اكتشاف تعارض - بيجرب أشهر الحقول
-// المستخدمة زي الاسم/الرقم/الملاحظة، وبيرجع جزء من الـid لو معرفش حقل مناسب
-function _syncItemLabel(item){
-  return (item&&(item.name||item.number||item.note))||('#'+String(item&&item.id||'').slice(-4));
-}
-// نقطة 11: بيسجل كل تعارض اتكتشف في سجل الحذف والتعديل (بيتزامن ويفضل موجود للمراجعة لاحقًا على
-// أي جهاز) وبيوريك تنبيه واحد مجمّع (مش تنبيه منفصل لكل سجل) - عشان "عدم الكتابة فوق سجل متغير
-// دون تنبيه". السجل اللي كان عندك محليًا بيتستبدل بالنسخة الواصلة برضه (زي أي تحديث تاني) لكن
-// دلوقتي بتنتبه وتقدر تراجع/تعيد تعديلك لو حصل فيه فقد فعلي.
-// اتشال التنبيه اللي كان بيظهر للعميل (showToast) بناءً على طلب صريح - كان بيولّد رعب أكتر
-// من طمأنينة عند العملاء. التسجيل في "سجل الحذف والتعديل" فاضل زي ما هو عشان لو احتجت
-// تراجع تعارض حقيقي حصل فعلًا تلاقيه مسجل، بس من غير أي إزعاج ظاهر على شاشة العميل.
-function _alertSyncConflicts(conflicts){
-  conflicts.forEach(({key,item})=>{
-    logActivity('edit', SYNC_ARRAY_LABELS[key]||key, _syncItemLabel(item),
-      'تعارض تعديل: جهاز تاني عدّل نفس السجل في نفس الوقت تقريبًا، واتطبقت نسخته (آخر نسخة وصلت للسيرفر)');
-  });
-}
-// بتحقن العناصر الجديدة وبتستبدل العناصر المعدّلة مباشرة في المصفوفات
-// المحلية (من غير المرور على أي فانكشن إضافة/تعديل عادي) - العناصر دي
-// جاهزة بالكامل زي ما هي اتسجلت على الجهاز الأصلي، بما فيها أي حركات
-// مخزون أو قيود مرتبطة. التعديل بيستبدل العنصر بالكامل (last-write-wins)،
-// لكن نقطة 11 ضافت خطوة قبلها: لو السجل ده كان اتعدّل هنا في نفس الوقت
-// تقريبًا (_isSyncConflict)، بنسجّل تعارض ونتنبّه قبل الاستبدال.
-// skipConflictDetection=true بتتبعت لما الاستدعاء يكون "لحاق/تصالح" بيانات (أول تحميل من
-// السيرفر لما التطبيق يفتح، أو الزرار اليدوي لسحب كل البيانات) مش تحديث لحظي حقيقي جاي من
-// جهاز تاني وهو شغال. الحالتين دول بيقارنوا نسخة السيرفر بنسخة محلية ممكن تكون لسه ما
-// اتبعتتش (مثلاً لو قفلت التطبيق قبل ما الإنترنت يخلّص الرفع)، فده كان بيتقرا غلط كإنه
-// "جهاز تاني عدّل نفس السجل في نفس الوقت" مع إن مفيش أي جهاز تاني اتلمس أصلاً - كان بيطلّع
-// تنبيهات تعارض وهمية على المستخدم من غير أي تعارض حقيقي.
-function applyIncomingChanges(additions,updates,skipConflictDetection){
-  const map=getSyncArrayMap();
-  Object.keys(additions).forEach(key=>{
-    if(map[key]) map[key].push(...additions[key]);
-  });
-  const _conflicts=[];
-  let _kept=0; // عدد السجلات المحلية اللي اتسابت لأنها أحدث من نسخة السيرفر
-  Object.keys(updates).forEach(key=>{
-    const arr=map[key]; if(!arr) return;
-    updates[key].forEach(remoteItem=>{
-      const idx=arr.findIndex(x=>x&&x.id===remoteItem.id);
-      if(idx>-1){
-        if(skipConflictDetection && _isLocalNewerUnsynced(arr[idx],remoteItem)){ _kept++; return; }
-        if(!skipConflictDetection && _isSyncConflict(arr[idx],remoteItem)) _conflicts.push({key,item:arr[idx]});
-        arr[idx]=remoteItem;
-      }
-    });
-  });
-  if(_conflicts.length) _alertSyncConflicts(_conflicts);
-  // سجل الحذف والتعديل بيوصل هنا بترتيب وصوله (push في الآخر) مش بترتيب وقت حصوله فعليًا،
-  // وده عكس ترتيب unshift المحلي (الأحدث فوق) اللي شاشة "سجل الحذف والتعديل" معتمدة عليه في
-  // العرض. فبعد أي إضافة فعلية جواه، بنعيد ترتيبه تنازليًا بالـ ts ونقصّه لآخر 500 عشان يفضل
-  // الأحدث فوق ونفس السقف المحلي (logActivity) ساري حتى بعد دمج جهاز تاني.
-  if(additions.auditLog && additions.auditLog.length){
-    auditLog.sort((a,b)=>(b.ts||0)-(a.ts||0));
-    if(auditLog.length>500) auditLog.length=500;
-  }
-  return _kept;
-}
-
-// الزرار اللي بيستلم التحديثات فعليًا - بيجيب آخر نسخة من السيرفر،
-// يوريك ملخص اللي هيتضاف/يتعدّل، وميطبقش حاجة غير بعد موافقتك الصريحة
-function receiveSyncUpdates(){
-  if(typeof firebase==='undefined'||!__syncDB){
-    showToast('❌ المزامنة مش شغالة على الجهاز ده دلوقتي.\nتأكد إن عندك نت وجرب افتح التطبيق تاني.');
-    return;
-  }
-  if(!syncEnabled||!syncCode){
-    showToast('⚠️ لسه معملتش رمز مزامنة على الجهاز ده.');
-    return;
-  }
-  _pullAllSyncData().then(({addCount,updCount,metaChanged,total})=>{
-    if(total===0 && !metaChanged){ showToast('✅ بياناتك محدّثة بالفعل، مفيش حاجة جديدة أو متغيّرة.'); return; }
-    if(total===0) showToast('✅ تم! اتحدّثت بيانات الشركة/الإعدادات على الجهاز ده.');
-    else showToast('✅ تم! اتضاف '+addCount+' عنصر جديد واتعدّل '+updCount+' عنصر على الجهاز ده.');
-    if(!isUserActivelyTyping() && !isFormInProgress()) render();
-    if(__syncPushReady) pushSyncSnapshot(); // لو عندنا محليًا حاجة جديدة لسه ما وصلتش السيرفر، ابعتها كمان
-  }).catch(err=>{
-    showToast('❌ حصلت مشكلة في استلام التحديثات:\n'+(err&&err.message?err.message:err));
-  });
-}
-
-function openSyncModal(){
-  if(isRestrictedRole()) return;
-  renderSyncModal();
-  document.getElementById('syncModal').style.display='flex';
-}
-
-function genSyncCode(){
-  const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // من غير حروف/أرقام ملبسة زي O/0 و I/1
-  let code='';
-  for(let i=0;i<6;i++) code+=chars[Math.floor(Math.random()*chars.length)];
-  syncCode=code;
-  syncEnabled=true;
-  DB.set('_syncEnabled',true);
-  DB.set('_syncCode',code);
-  startSyncListener();
-  renderSyncModal();
-}
-
-function joinSyncCode(){
-  const el=document.getElementById('syncJoinInput');
-  if(!el)return;
-  const code=(el.value||'').trim().toUpperCase();
-  if(code.length<4){ showToast('اكتب الرمز اللي ظاهر على الجهاز التاني'); return; }
-  syncCode=code;
-  syncEnabled=true;
-  DB.set('_syncEnabled',true);
-  DB.set('_syncCode',code);
-  startSyncListener();
-  renderSyncModal();
-}
-
-function copySyncCode(){
-  if(!syncCode)return;
-  if(navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(syncCode).then(()=>showToast('✅ اتنسخ الرمز')).catch(()=>showAlertModal('الرمز: '+syncCode+'\n\n(النسخ التلقائي معملش، انسخه يدويًا)'));
-  }else{
-    showAlertModal('الرمز: '+syncCode+'\n\n(النسخ التلقائي معملش، انسخه يدويًا)');
-  }
-}
-
-function disableSync(){
-  showConfirm('هيقفل ربط الأجهزة على الجهاز ده. متأكد؟', function(){
-    syncEnabled=false;
-    syncCode='';
-    DB.set('_syncEnabled',false);
-    DB.set('_syncCode','');
-    // بنقفل كل الاستماعات الشغالة فعليًا (مكانت قبل كده بتفضل شغالة في الخلفية
-    // حتى بعد "إيقاف الربط" - إصلاح إضافي لازم مع التصميم الجديد)
-    __syncSubListeners.forEach(unsub=>{ try{ unsub(); }catch(e){} });
-    __syncSubListeners = [];
-    __syncListenerActive = false;
-    __syncPushReady = false;
-    __syncPushedSnapshot = {};
-    __syncPushedDeletions = {};
-    __syncPushedMetaGroups = {};
-    renderSyncModal();
-  });
-}
-
-function renderSyncModal(){
-  const wrap=document.getElementById('syncModalContent');
-  if(!wrap)return;
-  if(!syncEnabled){
-    wrap.innerHTML=`
-      <div class="modal-title" style="margin-bottom:4px">🔗 ربط الأجهزة</div>
-      <div class="modal-hint" style="margin-bottom:16px;line-height:1.6">
-        ميزة جديدة لسه بتتجرب — بتخليك تربط 2 أو 3 أجهزة ببعض عشان أي عملية تتعمل في جهاز تبان في الباقي أول بأول.
-        <br><br>دلوقتي الميزة <b>مقفولة</b>، والتطبيق شغال زي ما هو بالظبط. مفيش أي تأثير على بياناتك لحد ما تفعّلها بنفسك.
-      </div>
-      <button class="btn blue" style="width:100%" onclick="genSyncCode()">🆕 إنشاء رمز مزامنة جديد</button>
-      <div class="modal-tiny" style="text-align:center;color:var(--tx-b2babb,#B2BABB);margin:10px 0">— أو —</div>
-      <input type="text" id="syncJoinInput" placeholder="اكتب رمز جهاز تاني عندك بالفعل" maxlength="8" class="sm-input"
-        style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:8px;text-align:center;margin-bottom:8px;text-transform:uppercase">
-      <button class="btn-outline" style="width:100%" onclick="joinSyncCode()">🔗 الانضمام برمز موجود</button>
-    `;
-  }else{
-    wrap.innerHTML=`
-      <div class="modal-title" style="margin-bottom:4px">🔗 ربط الأجهزة</div>
-      <div class="modal-hint" style="margin-bottom:14px">شارك الرمز ده مع أي جهاز تاني عايز تربطه بنفس بياناتك</div>
-      <div style="background:var(--bg-f4f6f7,#F4F6F7);border:2px dashed #2E86C1;border-radius:10px;padding:16px;text-align:center;margin-bottom:12px">
-        <div class="sm-code" style="font-weight:bold;letter-spacing:4px;color:var(--tx-1a5276,#1A5276)">${syncCode}</div>
-      </div>
-      <button class="btn-outline" style="width:100%;margin-bottom:8px" onclick="copySyncCode()">📋 نسخ الرمز</button>
-      <button class="btn-outline" style="width:100%;margin-bottom:8px" onclick="testSyncConnection()">🧪 اختبار الاتصال دلوقتي</button>
-      <button class="btn blue" style="width:100%;margin-bottom:8px" onclick="receiveSyncUpdates()">📥 مزامنة يدوية دلوقتي</button>
-      <div class="modal-tiny" style="color:var(--tx-b2babb,#B2BABB);text-align:center;margin-bottom:10px">بياناتك بتتزامن تلقائيًا مع أي جهاز تاني معاه نفس الرمز، من غير ما تعمل حاجة - هيظهر إشعار بسيط لو وصل تحديث. الزرار فوق ده للطوارئ بس لو حابب تجبر المزامنة تحصل فورًا</div>
-      <button class="btn-outline" style="width:100%;color:var(--tx-c0392b,#C0392B);border-color:#C0392B" onclick="disableSync()">🔴 إيقاف الربط</button>
-    `;
-  }
-}
-
-// زرار تشخيص مباشر: بيكتب قيمة صغيرة خفيفة على المستند الأساسي بس (مش كل
-// البيانات زي قبل كده - كتابة كل البيانات هنا كانت نفس مشكلة "المستند الضخم"
-// اللي بنصلحها في pushSyncSnapshot، ومكانتش داخلة في نظام مقارنة/تتبع التغيير
-// الجديد) - الهدف بس نتأكد إن الاتصال والصلاحيات شغالين، مش نرفع بيانات حقيقية.
-function testSyncConnection(){
-  if(typeof firebase === 'undefined'){
-    showToast('❌ مكتبة المزامنة معرفتش تتحمل من الإنترنت.\nتأكد إن عندك نت وجرب افتح التطبيق تاني.');
-    return;
-  }
-  if(!__syncDB){
-    showToast('❌ الاتصال بمشروع Firebase معملوش صح.\nجرب تقفل التطبيق تمامًا وتفتحه تاني.');
-    return;
-  }
-  if(!syncEnabled || !syncCode){
-    showToast('⚠️ لسه معملتش رمز مزامنة على الجهاز ده.');
-    return;
-  }
-  try{
-    __syncDB.collection('workspaces').doc(syncCode).set({
-      _connectionTestBy: __deviceId,
-      _connectionTestAt: Date.now()
-    }, {merge:true}).then(()=>{
-      showToast('✅ الاتصال شغال تمام دلوقتي');
-    }).catch(err=>{
-      showToast('❌ فيه مشكلة في إرسال بياناتك الحقيقية:\n'+(err&&err.message?err.message:err));
-    });
-  }catch(err){
-    showToast('❌ فيه مشكلة قبل حتى ما نبعت:\n'+(err&&err.message?err.message:err));
-  }
-}
-
 
 function switchTab(name){
   if(isRestrictedRole() && !roleAllowedTabs().includes(name)) return; // كل دور مقيّد ليه تبويبات مسموحة بس (العامل: الفواتير فقط)
@@ -6933,7 +5917,7 @@ function renderPos(){
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           <div style="font-size:12.5px;color:var(--tx-5d6d7e,#5D6D7E);white-space:nowrap">💵 المدفوع</div>
-          <input type="number" min="0" value="${posCashReceived}" placeholder="اختياري" style="flex:1;padding:8px;border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:6px" onchange="_posSetCash(this.value)">
+          <input type="number" min="0" value="${esc(posCashReceived)}" placeholder="اختياري" style="flex:1;padding:8px;border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:6px" onchange="_posSetCash(this.value)">
         </div>
         ${posCashReceived!==''&&cashNum>0?`<div style="margin-top:8px;font-size:13px;font-weight:bold;color:${change>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'}">${change>=0?`الباقي: ${fmt(change)} جنيه`:`ناقص: ${fmt(-change)} جنيه`}</div>`:''}
       </div>
@@ -7081,7 +6065,7 @@ function openCompanyModal(){
     <div class="cm-card" style="background:var(--bg-fff,#fff);border-radius:14px;padding:22px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.3);max-height:100%;overflow-y:auto">
       <div class="cm-title" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:14px;text-align:center">🏢 بيانات شركتك</div>
       <div style="text-align:center;margin-bottom:12px">
-        <img id="logoPreview" src="${companyProfile.logo||''}" class="cm-logo" style="border-radius:10px;object-fit:cover;background:var(--bg-f2f3f4,#F2F3F4);display:${companyProfile.logo?'inline-block':'none'}">
+        <img id="logoPreview" src="${esc(companyProfile.logo||'')}" class="cm-logo" style="border-radius:10px;object-fit:cover;background:var(--bg-f2f3f4,#F2F3F4);display:${companyProfile.logo?'inline-block':'none'}">
       </div>
       <label class="cm-label" style="display:block;background:var(--bg-ebf5fb,#EBF5FB);color:var(--tx-1a5276,#1A5276);border:1px dashed var(--bd-1a5276,#1A5276);border-radius:8px;padding:10px;text-align:center;cursor:pointer;margin-bottom:10px">
         🖼️ اختيار شعار (اختياري)
@@ -11601,42 +10585,7 @@ async function printProductHistoryPdf(){
 // ===== BACKUP =====
 function exportData(){
   if(isRestrictedRole()) return;
-  _renderExportModalGoogleLink();
   document.getElementById('exportModal').style.display='flex';
-}
-// بيوري في شاشة النسخة الاحتياطية حالة ربط حساب جوجل، وبيديه مكان دائم يقدر يرجعله
-// في أي وقت — سواء كان تجاهل البانر اللي بيظهر مرة واحدة، أو عايز يربط لأول مرة دلوقتي
-function _renderExportModalGoogleLink(){
-  const row=document.getElementById('exportModalGoogleLinkRow');
-  if(!row)return;
-  if(__googleUser){
-    row.innerHTML = `<div class="modal-tiny" style="color:#27AE60;margin-bottom:6px">✅ حسابك مربوط بجوجل (${__googleUser.email||''}) — حماية إضافية شغالة</div>
-      <button onclick="_signOutGoogleAccount()" class="modal-tiny" style="width:100%;background:none;border:1px solid #C0392B;color:var(--tx-c0392b,#C0392B);border-radius:8px;padding:8px;cursor:pointer">تسجيل الخروج من الحساب على الجهاز ده</button>`;
-  }else{
-    row.innerHTML = `<button onclick="_linkGoogleAccount()" class="modal-hint" style="width:100%;background:none;border:1px solid #2E86C1;color:var(--tx-2e86c1,#2E86C1);border-radius:8px;padding:9px;cursor:pointer">🔒 ربط حساب جوجل (حماية إضافية)</button>`;
-  }
-}
-// تسجيل الخروج من الجهاز ده بس — وبيسيب علامة على النسخة السحابية إنها "متسابة"،
-// عشان لو نفس الإيميل اتربط بجهاز تاني بعد كده، منمنعوش بحجة "متربط بجهاز تاني"
-function _signOutGoogleAccount(){
-  showConfirm('هيقفل تسجيل الدخول بجوجل على الجهاز ده بس (بياناتك المحلية مش هتتأثر خالص). تقدر تربط نفس الإيميل بجهاز تاني بعد كده وهتلاقي آخر نسخة من بياناتك جاهزة هناك. متأكد؟', async function(){
-    const uid = __googleUser ? __googleUser.uid : null;
-    // نتأكد إن آخر نسخة اترفعت فعلاً وخلصت قبل ما نسجّل خروج — عشان الجهاز التاني ياخد
-    // أحدث بيانات ممكنة، مش نسخة قديمة شوية لو كانت آخر عملية رفع لسه مخلصتش
-    if(uid && __syncDB){
-      try{
-        if(_hasAnyBusinessData() && __dataLoaded && !__wipeUnresolved){
-          const _pl=_bkPayload();
-          await _writeBackupSet('g_'+uid, _pl, JSON.stringify(_pl), _bkMeta());
-        }
-      }catch(e){ console.warn('final push before sign-out failed (continuing):', e); }
-    }
-    await firebase.auth().signOut();
-    if(uid && __syncDB){
-      __syncDB.collection('deviceBackups').doc('g_'+uid).set({_released:true},{merge:true}).catch(()=>{});
-    }
-    if(typeof _renderExportModalGoogleLink==='function') _renderExportModalGoogleLink();
-  });
 }
 function buildExportBlob(){
   // إصلاح: كان الملف ده ناقص repNotes/clientNotes/deletedIds مقارنة بنسخة المزامنة
@@ -12047,7 +10996,6 @@ function importData(){
           }
           if(oldFileWarning) showToast('⚠️ ملاحظة: الملف ده نسخة قديمة ومش فيه كل البيانات (زي المرتجعات أو الموردين أو الشيكات أو الحسابات) — البيانات الناقصة الموجودة على الجهاز هتفضل زي ما هي.');
           __wipeUnresolved=false; DB.set('_wipeUnresolved',0); // بيانات حقيقية اتستوردت: الرفع السحابي يرجع للمكان الطبيعي
-          try{ _stampImportedForSync(); }catch(e){}
           seedAccountingIfNeeded();
           seedExpenseCategoriesIfNeeded();
           showToast('✅ تم استيراد البيانات بنجاح!');render();
@@ -12210,8 +11158,8 @@ function renderExpenses(){
         </div>
         ${expenseQuickFilter==='custom'?`
         <div class="form-row date-row" style="margin-top:10px">
-          <div class="form-group"><div class="lbl">من تاريخ</div><input type="date" required id="exp_from" value="${fromVal}" onchange="renderExpenses()"></div>
-          <div class="form-group"><div class="lbl">إلى تاريخ</div><input type="date" required id="exp_to" value="${toVal}" onchange="renderExpenses()"></div>
+          <div class="form-group"><div class="lbl">من تاريخ</div><input type="date" required id="exp_from" value="${esc(fromVal)}" onchange="renderExpenses()"></div>
+          <div class="form-group"><div class="lbl">إلى تاريخ</div><input type="date" required id="exp_to" value="${esc(toVal)}" onchange="renderExpenses()"></div>
         </div>`:''}
       </div>
 
@@ -14018,8 +12966,8 @@ function renderReports(){
       <div class="card" style="margin-bottom:14px">
         <div style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:10px;font-size:13px">📅 فترة التقرير</div>
         <div class="form-row date-row">
-          <div class="form-group"><div class="lbl">من تاريخ</div><input type="date" required id="rep_from" value="${fromVal}" onchange="renderReports()"></div>
-          <div class="form-group"><div class="lbl">إلى تاريخ</div><input type="date" required id="rep_to" value="${toVal}" onchange="renderReports()"></div>
+          <div class="form-group"><div class="lbl">من تاريخ</div><input type="date" required id="rep_from" value="${esc(fromVal)}" onchange="renderReports()"></div>
+          <div class="form-group"><div class="lbl">إلى تاريخ</div><input type="date" required id="rep_to" value="${esc(toVal)}" onchange="renderReports()"></div>
         </div>
       </div>
       ${renderAgingReportBlock()}
@@ -15569,7 +14517,7 @@ function _invNewOff(id){ const i=_invRowIdx(id); if(i<0) return; _inv.rows[i].mo
 function _invPickOpen(id){
   const el=document.getElementById('scpk_'+id); if(!el) return;
   if(el.innerHTML){ el.innerHTML=''; return; }
-  el.innerHTML=`<div class="isc-pick"><input type="text" id="scpq_${id}" placeholder="🔍 دور على الصنف بالاسم أو الباركود..." oninput="_invPickFilter('${id}')" autocomplete="off"><div id="scpl_${id}" class="isc-pl"></div></div>`;
+  el.innerHTML=`<div class="isc-pick"><input type="text" id="scpq_${esc(id)}" placeholder="🔍 دور على الصنف بالاسم أو الباركود..." oninput="_invPickFilter('${esc(id)}')" autocomplete="off"><div id="scpl_${id}" class="isc-pl"></div></div>`;
   _invPickFilter(id);
   const q=document.getElementById('scpq_'+id); if(q) q.focus({preventScroll:true});
 }
@@ -16845,89 +15793,6 @@ async function _handlePossibleWipe(){
 // دعوة لمرة واحدة بس (اختيارية تمامًا، غير إجبارية) لربط الحساب بجوجل — خط دفاع
 // أخير للحالة النادرة جدًا اللي الجهاز بينسى فيها كل حاجة بما فيها معرّف الجهاز
 // نفسه. بتختفي للأبد أول ما العميل يتفاعل معاها (يربط أو يرفض)، ومفيش أي تكرار
-function _maybeOfferGoogleLink(){
-  if(DB.get('_googleLinkPrompted')) return;
-  if(__googleUser) return;
-  if(!__syncDB || typeof firebase==='undefined' || !firebase.auth) return;
-  if(document.getElementById('googleLinkBanner')) return;
-  const el=document.createElement('div');
-  el.id='googleLinkBanner';
-  el.style.cssText='position:fixed;bottom:16px;left:16px;right:16px;background:var(--bg-fff,#fff);border:1px solid var(--bd-e5e7e9,#E5E7E9);border-radius:12px;padding:14px 16px;z-index:9998;box-shadow:0 6px 24px rgba(0,0,0,.15);display:flex;align-items:center;gap:10px;max-width:400px;margin:0 auto';
-  el.innerHTML=`
-    <div class="txt" style="flex:1;color:var(--tx-444,#444);line-height:1.6">🔒 <strong>حماية إضافية اختيارية:</strong> اربط حسابك بجوجل عشان بياناتك تكون مؤمّنة حتى لو الجهاز اتغير بالكامل</div>
-    <div style="display:flex;flex-direction:column;gap:6px">
-      <button onclick="_linkGoogleAccount()" class="btn-main" style="background:#2E86C1;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-weight:bold;cursor:pointer;white-space:nowrap">اربط دلوقتي</button>
-      <button onclick="document.getElementById('googleLinkBanner').remove();DB.set('_googleLinkPrompted',1)" class="btn-sm2" style="background:none;border:none;color:var(--tx-95a5a6,#95A5A6);cursor:pointer">لأ شكرًا</button>
-    </div>`;
-  document.body.appendChild(el);
-}
-function _linkGoogleAccount(){
-  const banner=document.getElementById('googleLinkBanner');
-  const provider=new firebase.auth.GoogleAuthProvider();
-  firebase.auth().signInWithPopup(provider).then(async (result)=>{
-    // رفض تام: لو الإيميل ده متربط بالفعل بجهاز تاني عليه بيانات مختلفة، منسمحش بالربط
-    // خالص — عشان الميزة دي شبكة أمان لجهاز واحد بس، مش أداة مزامنة بين أجهزة (ده دور
-    // "ربط الأجهزة" الموجود أصلاً، وهو المكان الصح لمزامنة بيانات جهازين مع بعض)
-    try{
-      const existing = await __syncDB.collection('deviceBackups').doc('g_'+result.user.uid).get();
-      if(existing.exists){
-        const d = existing.data();
-        const belongsToOtherDevice = d && d._deviceId && d._deviceId!==__deviceId && !d._released &&
-          ((d.clients&&d.clients.length) || (d.invoices&&d.invoices.length) || d._hasData);
-        if(belongsToOtherDevice){
-          try{ await firebase.auth().signOut(); }catch(e){}
-          showToast('⚠️ الإيميل ده مربوط بالفعل بنسخة تانية من البرنامج عليها بيانات مختلفة.\n\nمينفعش يتربط بجهازين مختلفين في نفس الوقت.\n\nلو عايز تزامن بيانات الجهازين مع بعض، استخدم "🔗 ربط الأجهزة" بدل كده.');
-          if(banner) banner.remove();
-          DB.set('_googleLinkPrompted',1);
-          return;
-        }
-      }
-    }catch(e){ console.warn('conflict check failed (continuing):', e); }
-    DB.set('_googleLinkPrompted',1);
-    if(banner) banner.remove();
-    pushSilentBackup(true); // نرفع نسخة تحت الحساب فورًا لحظة الربط (force عشان الدباونس الجديد ميأجلش اللحظة دي)
-    if(typeof _renderExportModalGoogleLink==='function') _renderExportModalGoogleLink();
-  }).catch(err=>{
-    if(err && (err.code==='auth/popup-blocked' || err.code==='auth/operation-not-supported-in-this-environment')){
-      firebase.auth().signInWithRedirect(provider);
-    }
-    // لو المستخدم قفل نافذة تسجيل الدخول بنفسه، منعتبروش رفض دائم — البانر هيفضل ظاهر يجرب تاني لو حب
-  });
-}
-// ملحوظة مهمة: هنا بالذات كان فيه سبب مشكلة حقيقية حصلت فعليًا — وقت تسجيل الدخول
-// من شاشة "استرجاع البيانات" على شاشة القفل (البيانات المحلية لسه فاضية وقتها لأن
-// الجهاز اتمسح بالكامل)، كان الكود القديم بيرفع نسخة فاضية فوق النسخة الحقيقية
-// المحفوظة، بالظبط في نفس اللحظة اللي بنحاول نقرأها فيها عشان نسترجعها. الحل: منرفعش
-// هنا إلا لو البرنامج شغال عادي فعلاً (شاشة القفل مش ظاهرة)، عشان نضمن إن البيانات
-// المحلية حقيقية ومش فاضية بالغلط قبل ما نرفعها.
-function _onGoogleAuthReady(){
-  if(__googleUser && !document.getElementById('lockScreen')){
-    try{ pushSilentBackup(); }catch(e){}
-  }
-}
-// خيار على شاشة القفل نفسها — للحالة النادرة اللي الجهاز نسي فيها التفعيل والبيانات مع
-// بعض. بيسمح للعميل يسترجع بياناته القديمة عن طريق تسجيل الدخول بجوجل، بغض النظر عن
-// حالة التفعيل (اللي محتاج كود جديد من المبرمج بشكل منفصل زي أي جهاز جديد عادي)
-function _recoverViaGoogleFromLockScreen(){
-  if(typeof firebase==='undefined' || !firebase.auth){
-    showToast('محتاج اتصال بالنت عشان الخطوة دي تشتغل');
-    return;
-  }
-  const provider=new firebase.auth.GoogleAuthProvider();
-  firebase.auth().signInWithPopup(provider).then(async (result)=>{
-    const uid=result.user.uid;
-    const recovered = await _tryAutoRecover('g_'+uid);
-    const msgEl=document.getElementById('activationMsg');
-    if(msgEl){
-      msgEl.innerHTML = recovered
-        ? '<span style="color:#7DCE82">✅ لقينا بياناتك القديمة واسترجعناها! أكمل التفعيل فوق عشان تقدر تستخدم البرنامج.</span>'
-        : '<span style="color:#F1948A">معرفناش نلاقي نسخة قديمة مرتبطة بالحساب ده.</span>';
-    }
-  }).catch(err=>{
-    if(err && err.code==='auth/popup-closed-by-user') return;
-    showToast('حصل خطأ:\n'+(err&&err.message?err.message:err));
-  });
-}
 // شاشة مختلفة: مش إن البيانات طلعت فاضية، لكن إن قراءة التخزين نفسها فشلت (خطأ فعلي) —
 // بنوقف هنا ومنكملش، عشان منديش انطباع كاذب إن البرنامج شغال عادي وهو أصلاً معرفش يقرا حاجة
 function _showLoadErrorScreen(){
@@ -16965,11 +15830,6 @@ function initActivation(){
     if(_looksWiped()){
       _handlePossibleWipe();
     }else{
-      // مفيش شك في مسح — نرفع نسخة احتياطية صامتة فورًا من هنا، من غير ما ننتظر
-      // أول حفظة جديدة. ده بالذات اللي بيحمي بيانات العملاء الحاليين اللي عندهم
-      // بيانات قديمة قبل التحديث ده، حتى لو فتحوا يتفرجوا بس من غير أي حفظ جديد
-      try{ pushSilentBackup(true); }catch(e){}
-      setTimeout(()=>{ try{ _maybeOfferGoogleLink(); }catch(e){} }, 6000);
     }
     _startPinInactivityWatch();
     };
@@ -16992,7 +15852,6 @@ function initActivation(){
         if(_looksWiped()){
           _handlePossibleWipe();
         }else{
-          try{ pushSilentBackup(true); }catch(e){}
         }
         _startPinInactivityWatch();
       };
@@ -17145,17 +16004,6 @@ document.addEventListener('DOMContentLoaded', async function(){
       navigator.storage.persist().then(function(g){ DB.set('_persistGranted', g?1:0); }).catch(function(){});
     }
   }catch(e){}
-  // إصلاح حرج (مسح البيانات عند المزامنة): startSyncListener() كانت بتتنادى من سكريبت
-  // منفصل تحت آخر الملف، بيشتغل وقت تحليل الصفحة نفسه - يعني قبل ما await loadAllData()
-  // فوق يخلص أصلاً (لأن السكريبت ده بره الـ DOMContentLoaded وبيسبقه). النتيجة: أول
-  // "لقطة" جايه من فايرستور كانت بتوصل والمصفوفات المحلية (clients/invoices/...) لسه
-  // فاضية بقيمتها الافتراضية، فبتتطبق كأنها "إضافات" فوق مصفوفة فاضية، وبعدين save()
-  // بتحفظ الفاضي/الناقص ده في IndexedDB فوق بيانات الجهاز الحقيقية (وكمان بترفعه كنسخة
-  // احتياطية صامتة فوق النسخة الصح) - وده اللي كان بيظهر للمستخدم كمسح كامل للبيانات
-  // بعد أي مزامنة. الحل: منادي startSyncListener() هنا بس، بعد ما البيانات المحلية
-  // الحقيقية تكون خلصت تحميل فعلاً من IndexedDB، عشان أي دمج مع السيرفر يبقى على
-  // البيانات الحقيقية مش على مصفوفات فاضية. (الاستدعاء القديم تحت آخر الملف اتشال.)
-  try{ if(typeof startSyncListener==='function') startSyncListener(); }catch(e){}
   if(_hasSignedCandidate()){
     // تحقق التوقيع (async) قبل فحص التفعيل — بحد أقصى 3 ثواني، ولو فشل أو اتأخر البرنامج بيكمل عادي
     try{ await Promise.race([_sigPreverify(), new Promise(r=>setTimeout(r,3000))]); }catch(e){}
@@ -17744,11 +16592,6 @@ if('serviceWorker' in navigator){
 }
 </script>
 
-<!-- الفاير بيز اتشال نهائيًا: البرنامج أوفلاين بالكامل (مفيش مزامنة ولا حساب جوجل).
-     __syncDB فاضل null عشان كل الكود القديم اللي بيفحصه يتخطى نفسه بأمان. -->
-<script>
-let __syncDB = null;
-</script>
 <script>
 /* ===== المظهر (فاتح / داكن / تلقائي) — إضافة مستقلة، مفيهاش أي تعامل مع بيانات البرنامج ===== */
 (function(){
