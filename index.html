@@ -1629,7 +1629,7 @@ function renderAppLockModalContent(){
   if(!has){
     el.innerHTML=`
       <div class="pm-title" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:4px">🔐 تفعيل قفل التطبيق</div>
-      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">قفل التطبيق ليه PIN منفصل تمامًا عن PIN المالك. بيقفل البرنامج لما يتفتح وبعد ${durLabel} من عدم الاستخدام، وأي حد يعرف الـ PIN ده يقدر يفتحه. القفل ده بيشتغل بس على الأجهزة اللي مفيهاش PINs للأشخاص: أول ما تحدد PIN للمالك وPIN لأحد الأشخاص (${modes})، شاشة الـ PIN هي اللي بتفتح البرنامج وقفل التطبيق بيتشال من الشاشة. ولو شلت PINs الأشخاص، قفل التطبيق يرجع يشتغل زي الأول. مش بديل عن كود التفعيل.</div>
+      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">قفل التطبيق ليه PIN منفصل تمامًا عن PIN المالك. بيقفل البرنامج لما يتفتح وبعد ${durLabel} من عدم الاستخدام، وأي حد يعرف الـ PIN ده يقدر يفتحه. القفل ده بيشتغل طول ما مفيش PIN للمالك مع PIN لأحد الأشخاص (${modes}). أول ما يتحددوا، شاشة الـ PIN هي اللي بتفتح البرنامج وقفل التطبيق بيتشال من الشاشة. ولو اتشالوا، قفل التطبيق يرجع يشتغل زي الأول. مش بديل عن كود التفعيل.</div>
       <div class="form-row">
         <div class="form-group"><div class="lbl">PIN قفل التطبيق (من ٤ لـ ٨ أرقام)</div><input type="password" inputmode="numeric" maxlength="8" id="setupAppLock1" style="${pinFld}"></div>
         <div class="form-group"><div class="lbl">تأكيد PIN</div><input type="password" inputmode="numeric" maxlength="8" id="setupAppLock2" style="${pinFld}"></div>
@@ -1646,7 +1646,7 @@ function renderAppLockModalContent(){
   } else {
     el.innerHTML=`
       <div class="pm-title" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:4px">🔐 قفل التطبيق مفعّل</div>
-      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">البرنامج بيتقفل لما يتفتح وبعد ${durLabel} من عدم الاستخدام، وبيتفتح بالـ PIN ده بس. منفصل تمامًا عن PIN المالك. القفل ده شغال طول ما مفيش PINs للأشخاص؛ أول ما تحدد PIN لأحد الأشخاص (${modes})، شاشة الـ PIN هي اللي بتفتح البرنامج وقفل التطبيق بيتشال من الشاشة. ولو شلت PINs الأشخاص، بيرجع يشتغل زي الأول.</div>
+      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">البرنامج بيتقفل لما يتفتح وبعد ${durLabel} من عدم الاستخدام، وبيتفتح بالـ PIN ده بس. منفصل تمامًا عن PIN المالك. القفل ده شغال طول ما مفيش PIN للمالك مع PIN لأحد الأشخاص (${modes}). أول ما يتحددوا، شاشة الـ PIN هي اللي بتفتح البرنامج وقفل التطبيق بيتشال من الشاشة. ولو اتشالوا، بيرجع يشتغل زي الأول.</div>
       <div class="pm-sub" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:8px">تغيير الـ PIN</div>
       <div class="form-row">
         <div class="form-group" style="min-width:100%"><div class="lbl">الـ PIN الحالي</div><input type="password" inputmode="numeric" maxlength="8" id="curAppLock" style="${pinFld}"></div>
@@ -1777,7 +1777,7 @@ function renderPinModalContent(){
   if(!has){
     el.innerHTML=`
       <div class="pm-title" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:4px">🔑 تفعيل PIN المالك</div>
-      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">ده PIN المالك، ولازم يتفعّل الأول قبل ما تحدد PIN لأي شخص من زرار 👤 الصلاحيات. أول ما تحدد PIN ${esc(_lamLabel(roleLabel('p1')))} أو ${esc(roleLabel('worker'))}، شاشة الـ PIN هي اللي بتفتح البرنامج: كل واحد يكتب PIN بتاعه ويدخل على شاشته على طول، وPIN المالك بيدخلك كمالك. لحد ما تحدد PIN لشخص، البرنامج بيفتح زي ما هو (وقفل التطبيق لو مفعّل). مش بديل عن كود التفعيل.</div>
+      <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">${_personsPinsExist() ? 'ده PIN المالك. فيه PIN لشخص متحدد بالفعل، فأول ما تفعّل PIN المالك شاشة الـ PIN هي اللي هتفتح البرنامج من أول مرة يتفتح فيها بعد كده: كل واحد يكتب PIN بتاعه، وPIN المالك بيدخلك كمالك، وقفل التطبيق بيتشال من الشاشة. لحد ما تفعّله، البرنامج بيفتح زي ما هو. مش بديل عن كود التفعيل.' : 'ده PIN المالك، ولازم يتفعّل الأول قبل ما تحدد PIN لأي شخص من زرار 👤 الصلاحيات. أول ما تحدد PIN '+esc(_lamLabel(roleLabel('p1')))+' أو '+esc(roleLabel('worker'))+'، شاشة الـ PIN هي اللي بتفتح البرنامج: كل واحد يكتب PIN بتاعه ويدخل على شاشته على طول، وPIN المالك بيدخلك كمالك. لحد ما تحدد PIN لشخص، البرنامج بيفتح زي ما هو (وقفل التطبيق لو مفعّل). مش بديل عن كود التفعيل.'}</div>
       <div class="form-row">
         <div class="form-group"><div class="lbl">PIN جديد (٤ أرقام على الأقل)</div><input type="password" inputmode="numeric" id="setupPin1" style="border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:6px;padding:8px 10px;width:100%;background:var(--bg-fdfefe,#FDFEFE);color:var(--tx-1c2833,#1C2833);box-sizing:border-box;text-align:center;letter-spacing:4px"></div>
         <div class="form-group"><div class="lbl">تأكيد PIN</div><input type="password" inputmode="numeric" id="setupPin2" style="border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:6px;padding:8px 10px;width:100%;background:var(--bg-fdfefe,#FDFEFE);color:var(--tx-1c2833,#1C2833);box-sizing:border-box;text-align:center;letter-spacing:4px"></div>
@@ -1943,7 +1943,7 @@ function _roleBlockHtml(role){
   let body;
   if(!has){
     body = !hasPinSet()
-      ? `<div class="pm-desc" style="color:var(--tx-c0392b,#C0392B);margin-bottom:4px">⚠️ فعّل قفل الـ PIN بتاعك فوق الأول قبل ما تقدر تفعّل الوضع ده.</div>`
+      ? `<div class="pm-desc" style="color:var(--tx-c0392b,#C0392B);margin-bottom:4px">⚠️ فعّل PIN المالك الأول (زرار 🔑 PIN المالك) قبل ما تقدر تحدد PIN للوضع ده.</div>`
       : `<div class="form-row">
           <div class="form-group"><div class="lbl">PIN ${esc(label)} (٤ أرقام على الأقل)</div><input type="password" inputmode="numeric" id="roleSetupPin1_${role}" style="${pinFld}"></div>
           <div class="form-group"><div class="lbl">تأكيد الـ PIN</div><input type="password" inputmode="numeric" id="roleSetupPin2_${role}" style="${pinFld}"></div>
@@ -1974,7 +1974,7 @@ function renderWorkerPinModalContent(){
   if(!el) return;
   el.innerHTML=`
     <div class="pm-title" style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:4px">👤 الصلاحيات</div>
-    <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">${_unifiedLoginOn() ? 'كل واحد بيكتب PIN بتاعه في شاشة الفتح ويدخل على شاشته على طول. كل وضع ليه اسم تقدر تغيّره وPIN مستقل، وتقدر تغيّر PIN أي شخص أو تحط له واحد جديد في أي وقت. للرجوع لوضع المالك من أي وضع تاني: «تبديل المستخدم» ثم PIN المالك.' : 'حدد PIN لشخص بصلاحيات محدودة. كل وضع ليه اسم تقدر تغيّره وPIN مستقل. أول ما تحدد PIN لأي شخص، شاشة الـ PIN هي اللي بتفتح البرنامج: كل واحد يكتب PIN بتاعه ويدخل على شاشته على طول، وقفل التطبيق بيتشال من الشاشة، والرجوع لوضع المالك بيكون بـ «تبديل المستخدم» ثم PIN المالك.'}</div>
+    <div class="pm-desc" style="color:var(--tx-717d7e,#717D7E);margin-bottom:14px">${_unifiedLoginOn() ? 'كل واحد بيكتب PIN بتاعه في شاشة الفتح ويدخل على شاشته على طول. كل وضع ليه اسم تقدر تغيّره وPIN مستقل، وتقدر تغيّر PIN أي شخص أو تحط له واحد جديد في أي وقت. للرجوع لوضع المالك من أي وضع تاني: «تبديل المستخدم» ثم PIN المالك. وطول ما شاشة الـ PIN شغالة، قفل التطبيق متوقف.' : (!hasPinSet() && _personsPinsExist() ? 'فيه PIN لشخص متحدد بالفعل، بس شاشة الـ PIN مش شغالة لأن PIN المالك مش مفعّل. فعّل PIN المالك من زرار 🔑 PIN المالك وساعتها شاشة الـ PIN هي اللي تفتح البرنامج. لحد ما تفعّله، البرنامج بيفتح زي ما هو وزرار «تسليم» هو اللي بيسلّم الجهاز للشخص.' : !hasPinSet() ? 'لازم تفعّل PIN المالك الأول (زرار 🔑 PIN المالك). أول ما يبقى فيه PIN للمالك وPIN لشخص واحد على الأقل، شاشة الـ PIN هي اللي بتفتح البرنامج: كل واحد يكتب PIN بتاعه ويدخل على شاشته على طول، وقفل التطبيق بيتشال من الشاشة. كل وضع ليه اسم تقدر تغيّره وPIN مستقل.' : 'حدد PIN لشخص بصلاحيات محدودة. كل وضع ليه اسم تقدر تغيّره وPIN مستقل. أول ما تحدد PIN لأي شخص، شاشة الـ PIN هي اللي بتفتح البرنامج: كل واحد يكتب PIN بتاعه ويدخل على شاشته على طول، وقفل التطبيق بيتشال من الشاشة، والرجوع لوضع المالك بيكون بـ «تبديل المستخدم» ثم PIN المالك.')}</div>
     ${_roleBlockHtml('p1')}
     <div style="border-top:2px solid var(--bd-d5d8dc,#D5D8DC);margin:16px 0"></div>
     ${_roleBlockHtml('worker')}
@@ -2000,13 +2000,13 @@ async function _submitSetupRolePin(role){
   if(!msg) return;
   const p1=((document.getElementById('roleSetupPin1_'+role)||{}).value||'').trim();
   const p2=((document.getElementById('roleSetupPin2_'+role)||{}).value||'').trim();
-  if(!hasPinSet()){ msg.style.color='#E74C3C'; msg.textContent='فعّل قفل الـ PIN بتاعك الأول'; return; }
+  if(!hasPinSet()){ msg.style.color='#E74C3C'; msg.textContent='فعّل PIN المالك الأول (زرار 🔑 PIN المالك)'; return; }
   if(!p1 || p1.length<4){ msg.style.color='#E74C3C'; msg.textContent='الـ PIN لازم ٤ أرقام على الأقل'; return; }
   if(p1!==p2){ msg.style.color='#E74C3C'; msg.textContent='الـ PIN مش متطابق'; return; }
   const conflict=await _pinConflictMsg(role,p1);
   if(conflict){ msg.style.color='#E74C3C'; msg.textContent=conflict; return; }
   await _roleSetPin(role,p1);
-  msg.style.color='#27AE60'; msg.textContent='✅ اتفعّل وضع '+roleLabel(role)+' بنجاح';
+  msg.style.color='#27AE60'; msg.textContent='✅ اتفعّل وضع '+roleLabel(role)+' بنجاح'+(_roleHasPin(_roleOther(role)) ? '' : ' — من أول مرة يتفتح فيها البرنامج بعد كده، شاشة الـ PIN هي اللي هتفتحه');
   _resetPinInactivity(); __loginAt=Date.now(); _startPinInactivityWatch();
   _updateHandoverBtnVisibility();
   setTimeout(()=>renderWorkerPinModalContent(), 900);
@@ -2028,7 +2028,7 @@ async function _submitRemoveRolePin(role){
   if(!msg) return;
   const label=roleLabel(role);
   DB.set(role==='p1' ? '_p1PinHash' : '_workerPinHash', null);
-  msg.style.color='#27AE60'; msg.textContent='✅ اتلغى وضع '+label;
+  msg.style.color='#27AE60'; msg.textContent='✅ اتلغى وضع '+label+(_personsPinsExist() ? '' : ' — مفيش PINs أشخاص دلوقتي، فالبرنامج هيفتح بالطريقة العادية (وقفل التطبيق لو مفعّل)');
   _updateHandoverBtnVisibility();
   setTimeout(()=>renderWorkerPinModalContent(), 900);
 }
@@ -2202,7 +2202,8 @@ let __loginAt = Date.now();
 let __loginSavedChrome = null;
 let __loginDone = null;
 let __loginBusy = false;
-function _unifiedLoginOn(){ return hasPinSet() && (hasWorkerPinSet() || hasP1PinSet()); }
+function _personsPinsExist(){ return hasWorkerPinSet() || hasP1PinSet(); }
+function _unifiedLoginOn(){ return hasPinSet() && _personsPinsExist(); }
 // PIN المالك الجديد لازم ما يطابقش PIN أي شخص — عشان الدخول بالـ PIN يعرف يحدد مين بدون لبس
 async function _ownerPinPersonConflict(pin){
   if(hasP1PinSet() && await verifyP1Pin(pin)) return 'الـ PIN ده مستخدم لوضع '+roleLabel('p1')+' — اختار PIN مختلف';
@@ -2292,9 +2293,27 @@ function _loginForgot(){
 }
 // قبل التبديل/الخروج التلقائي: أي فاتورة مبيعات أو مشتريات مفتوحة فيها بيانات بتتعلّق في "فواتير معلقة" (نفس دوال التعليق الحالية)
 function _holdOpenInvoicesBeforeSwitch(){
+  const _heldBefore=new Set((heldInvoices||[]).map(function(h){ return h.id; }));
   try{ _openTabsVisible().slice().forEach(function(t){ try{ closeOpenTab(t.id); }catch(e){ console.error(e); } }); }catch(e){ console.error(e); }
   try{ if(!activeOpenId && showInvForm){ _autoHoldInvoiceIfOpen(); _resetInvoiceFormState(); } }catch(e){ console.error(e); }
   try{ if(showPurForm){ _autoHoldPurchaseIfOpen(); _resetPurchaseFormState(); } }catch(e){ console.error(e); }
+  // فواتير المالك المعلّقة بالتبديل بتتعلّم 'owner' عشان محدش من الأشخاص يشوفها في "فواتير معلقة" (الأشخاص بيشوفوا بس اللي علامتهم)
+  try{
+    if(!isRestrictedRole()){
+      let _ch=false;
+      (heldInvoices||[]).forEach(function(h){ if(!_heldBefore.has(h.id) && !h.createdBy){ h.createdBy='owner'; _ch=true; } });
+      if(_ch) save();
+    }
+  }catch(e){ console.error(e); }
+  _resetOtherFormsForSwitch();
+}
+// أي شاشة إدخال تانية مفتوحة (تحصيل، مصروف، عميل، صنف...) بتتقفل من غير حفظ، عشان الشخص اللي بعده ميشوفش اللي كان بيكتبه اللي قبله
+function _resetOtherFormsForSwitch(){
+  const f=['showRetForm','showPurRetForm','showPayForm','showSupPayTabForm','showMovForm','showProductForm','showProductionForm','showAddAccountForm','showNoteForm','showClientNoteForm','showClientForm','showSupplierForm','showExpenseForm','showCheckForm'];
+  const n=['editReturnId','editPurRetId','editPayId','editSupPayId','editProductId','editBankAccId','editCheckId','settlingCheckId'];
+  f.forEach(function(k){ try{ (0,eval)(k+'=false'); }catch(e){} });
+  n.forEach(function(k){ try{ (0,eval)(k+'=null'); }catch(e){} });
+  try{ productSubUnits=[]; productFormDraft={}; retLegacyEdit=false; }catch(e){}
 }
 function _closeOpenPopupsForSwitch(){
   ['appLockModal','pinModal','workerPinModal','exportModal','globalSearchModal','dayCloseModal','moreTabsModal','tabOrderModal','themeModal','syncModal','confirmModal','alertModal'].forEach(function(id){
@@ -2318,7 +2337,7 @@ function endSessionToLogin(auto){
 }
 function requestSwitchUser(){
   if(!_unifiedLoginOn()) return;
-  showConfirm('هتبدّل المستخدم؟ أي فاتورة مفتوحة هتتحفظ في "فواتير معلقة" والبرنامج هيرجع لشاشة الـ PIN.', function(){ endSessionToLogin(false); });
+  showConfirm('هتبدّل المستخدم؟ أي فاتورة مفتوحة هتتحفظ في "فواتير معلقة". أي شاشة إدخال تانية مفتوحة (تحصيل، مصروف، عميل...) هتتقفل من غير حفظ. وبعدها البرنامج هيرجع لشاشة الـ PIN.', function(){ endSessionToLogin(false); });
 }
 
 // البيانات الرئيسية
