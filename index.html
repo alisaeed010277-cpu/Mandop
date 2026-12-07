@@ -948,7 +948,7 @@ body.sheet-open .sheet-ov{display:block;animation:sheetFade .22s ease;}
     <button onclick="doExportShare()" class="modal-btn" style="width:100%;background:#27AE60;color:#fff;border:none;border-radius:8px;padding:12px;font-weight:bold;cursor:pointer;margin-bottom:4px">📤 مشاركة لجوجل درايف الخاص بيك</button>
     <div class="modal-tiny" style="color:var(--tx-b2babb,#B2BABB);margin-bottom:14px;line-height:1.6">هتختار "حفظ في Drive" من القائمة اللي هتظهر، وبياناتك هتترفع في حساب جوجل درايف بتاعك انت شخصيًا — مش عندنا ولا عند حد تاني</div>
     <button onclick="document.getElementById('exportModal').style.display='none'" class="modal-btn" style="width:100%;background:var(--bg-ecf0f1,#ECF0F1);color:var(--tx-717d7e,#717D7E);border:none;border-radius:8px;padding:10px;cursor:pointer">إلغاء</button>
-    <div class="modal-tiny" style="color:var(--tx-b2babb,#B2BABB);text-align:center;margin-top:10px;direction:ltr">إصدار الصفحة: SM-2026-12-07-a</div>
+    <div class="modal-tiny" style="color:var(--tx-b2babb,#B2BABB);text-align:center;margin-top:10px;direction:ltr">إصدار الصفحة: SM-2026-12-07-b</div>
   </div>
 </div>
 
@@ -2324,7 +2324,7 @@ function _resetOtherFormsForSwitch(){
   const n=['editReturnId','editPurRetId','editPayId','editSupPayId','editProductId','editBankAccId','editCheckId','settlingCheckId'];
   f.forEach(function(k){ try{ (0,eval)(k+'=false'); }catch(e){} });
   n.forEach(function(k){ try{ (0,eval)(k+'=null'); }catch(e){} });
-  try{ productSubUnits=[]; productFormDraft={}; retLegacyEdit=false; }catch(e){}
+  try{ productSubUnits=[]; productFormDraft={}; retLegacyEdit=false; retNoInvoice=false; }catch(e){}
 }
 function _closeOpenPopupsForSwitch(){
   ['appLockModal','pinModal','workerPinModal','exportModal','globalSearchModal','dayCloseModal','moreTabsModal','tabOrderModal','themeModal','syncModal','confirmModal','alertModal'].forEach(function(id){
@@ -7546,7 +7546,7 @@ function renderReturnDetail(){
       <div class="card-body">
         <div style="margin-bottom:10px"><strong>العميل:</strong> ${esc(c?.name||'—')}</div>
         ${linkedInvs.length?`<div style="margin-bottom:10px"><strong>${linkedInvs.length>1?'الفواتير الأصلية':'الفاتورة الأصلية'}:</strong> ${linkedInvs.map(li=>`<a href="javascript:void(0)" onclick="switchTab('invoices');invDetailId='${li.id}';renderInvoices()" style="color:var(--tx-2e86c1,#2E86C1);text-decoration:underline;margin-left:10px">🧾 فاتورة #${docNo(li)}${bkTag(li)}</a>`).join(' ')}</div>`:''}
-        <div style="margin-bottom:10px"><strong>التاريخ:</strong> ${dtInline(ret)} ${ret.cashRefund?'<span class="badge red">💵 مردود نقدي — مسترد فورًا</span>':''}</div>
+        <div style="margin-bottom:10px"><strong>التاريخ:</strong> ${dtInline(ret)} ${ret.cashRefund?'<span class="badge red">💵 مردود نقدي — مسترد فورًا</span>':''} ${ret.noInvoice?'<span class="badge orange">بدون فاتورة مرجعية</span>':''}</div>
         <div class="tbl-wrap"><table><thead><tr><th>المنتج</th><th>الوحدة</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table></div>
         <div style="text-align:left;margin-top:12px;font-weight:bold;font-size:16px;color:var(--tx-1e8449,#1E8449)">إجمالي المرتجع: ${fmt(ret.total)} جنيه</div>
         <div class="btn-row" style="margin-top:12px">
@@ -8917,6 +8917,7 @@ let retFromDate='',retToDate='';
 let retBookNo=''; // الرقم الدفتري (اختياري) للمردود المفتوح في الفورم
 let retIsCashRefund=false; // مردود نقدي: هل هيترد للعميل كاش فورًا من الخزنة عند الحفظ
 let retInvoiceIds=[]; // الفواتير الأصلية المختارة للمرتجع الجاري تسجيله (واحدة أو أكتر لنفس العميل) — لازم تتحدد الأول (لما فيه مخزون فعلي) قبل إضافة أي صنف
+let retNoInvoice=false; // مرتجع بدون فاتورة مرجعية (اختيار صريح من المستخدم): كمية مفتوحة من غير ربط بفاتورة أصلية — لفواتير قديمة مش موجودة في النظام
 
 // بيرجّع لفاتورة بيع معينة خريطة كل صنف فيها -> {sold: الكمية المباعة فيها (شامل البونص) بالوحدة الأساسية،
 // returned: اللي اترجع منها فعلاً في مرتجعات سابقة مرتبطة بنفس الفاتورة دي بالتحديد، available: المتبقي المسموح إرجاعه}
@@ -9029,6 +9030,11 @@ function retRepriceAuto(){
   });
 }
 // بيتنفّذ لما تختار فاتورة (تانية) من القايمة — بيضيفها للمختارين ويحافظ على الأصناف اللي اتكتبت
+function toggleRetNoInvoice(on){
+  retNoInvoice=!!on;
+  if(retNoInvoice) retInvoiceIds=[]; // وضع «بدون فاتورة» بينفي أي اختيار فواتير، والعكس صحيح لما يتقفل
+  renderReturns();
+}
 function addRetInvoice(){
   const id=document.getElementById('ret_invoice')?.value||'';
   if(!id||retInvoiceIds.includes(id)) return;
@@ -9048,7 +9054,7 @@ function removeRetInvoice(id){
 
 function renderReturns(){
   if(retDetailId){renderReturnDetail();return;}
-  if(!showRetForm){editReturnId=null;retLegacyEdit=false;}
+  if(!showRetForm){editReturnId=null;retLegacyEdit=false;retNoInvoice=false;}
   const _rp=_retEditPrefill; _retEditPrefill=null; // أول فتح لفورم التعديل: العميل والتاريخ من المردود نفسه
   const _editingRet=editReturnId?(returns.find(r=>r.id===editReturnId)||null):null;
   const currentRetClientId=_rp?_rp.clientId:(document.getElementById('ret_client')?.value||'');
@@ -9080,7 +9086,7 @@ function renderReturns(){
   const stockOptsArrShared=invMap
     ?stock.filter(p=>invMap[p.id]&&invMap[p.id].available>0.0001).map(p=>({id:p.id,label:p.name,sub:`متاح للإرجاع: ${fmtQty(invMap[p.id].available)}`+(p.barcode?` • 🏷️ ${p.barcode}`:''),code:p.barcode||''}))
     :stock.filter(p=>!isRawCategory(p)).map(p=>({id:p.id,label:p.name,sub:`الرصيد: ${_stockIdx5386.qty(p.id)}`+(p.barcode?` • 🏷️ ${p.barcode}`:''),code:p.barcode||''}));
-  const canAddRetLines=!useInvoiceLink||retInvoiceIds.length>0||retLegacyEdit;
+  const canAddRetLines=!useInvoiceLink||retInvoiceIds.length>0||retLegacyEdit||retNoInvoice;
   let linesHtml=retLines.map(l=>{
     const stockOptsArr=stockOptsArrShared;
     return `<div class="line-box">
@@ -9155,6 +9161,12 @@ function renderReturns(){
         ${useInvoiceLink?`
         <div class="form-row">
           <div class="form-group" style="flex:2">
+            <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;font-size:13px"><input type="checkbox" ${retNoInvoice?'checked':''} onchange="toggleRetNoInvoice(this.checked)" style="margin-top:3px"> <span>مرتجع بدون فاتورة مرجعية <span style="font-weight:normal;color:var(--tx-717d7e,#717D7E);font-size:11px">(لعميل بيرجّع صنف من فاتورة قديمة مش موجودة في النظام — الكمية هتبقى مفتوحة من غير حد أقصى، والمردود هيتوسّم في سجلاته إنه بدون فاتورة)</span></span></label>
+          </div>
+        </div>`:''}
+        ${useInvoiceLink&&!retNoInvoice?`
+        <div class="form-row">
+          <div class="form-group" style="flex:2">
             <div class="lbl">الفاتورة الأصلية * <span style="font-weight:normal;color:var(--tx-717d7e,#717D7E);font-size:11px">(تقدر تختار أكتر من فاتورة لنفس العميل)</span></div>
             ${!currentRetClientId
               ?`<div style="padding:8px 0;color:var(--tx-909497,#909497);font-size:13px">اختر العميل الأول</div>`
@@ -9187,13 +9199,13 @@ function renderReturns(){
           ${vatAmount>0?`<div style="font-size:12px;color:var(--tx-717d7e,#717D7E)">شامل ضريبة قيمة مضافة ${fmt(vatAmount)} ج</div>`:''}<div style="font-weight:bold;font-size:16px;color:var(--tx-1e8449,#1E8449)">إجمالي المرتجع: ${fmt(total)} جنيه</div>
           <div class="btn-row">
             <button class="btn ${_editingRet?'orange':'green'}" onclick="saveReturn()">${_editingRet?'✓ حفظ التعديل':'✓ حفظ المرتجع'}</button>
-            <button class="btn-outline" onclick="showRetForm=false;editReturnId=null;retLegacyEdit=false;_mobState.ret={c:'',d:''};renderReturns()">إلغاء</button>
+            <button class="btn-outline" onclick="showRetForm=false;editReturnId=null;retLegacyEdit=false;retNoInvoice=false;_mobState.ret={c:'',d:''};renderReturns()">إلغاء</button>
           </div>
         </div>
       </div>
     </div>`:''}
     <div class="search-row">
-      ${!showRetForm?`<button class="btn green" onclick="showRetForm=true;editReturnId=null;retLegacyEdit=false;retLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',saleUnit:''}];retIsCashRefund=false;retInvoiceIds=[];retBookNo='';renderReturns()">+ مردود مبيعات جديد</button>`:''}
+      ${!showRetForm?`<button class="btn green" onclick="showRetForm=true;editReturnId=null;retLegacyEdit=false;retNoInvoice=false;retLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',saleUnit:''}];retIsCashRefund=false;retInvoiceIds=[];retBookNo='';renderReturns()">+ مردود مبيعات جديد</button>`:''}
     </div>
     <div class="card" style="margin-bottom:10px">
       <div class="card-body" style="padding-bottom:10px">
@@ -9298,7 +9310,7 @@ function saveReturn(){
   const _mobRC=isMobileBiz()?mobNum(_mobState.ret.c):0;
   const _mobRP=_mobRC>0?mobEffItem(retLines):'';
   const useInvoiceLink=stock.length>0;
-  if(useInvoiceLink && !retInvoiceIds.length && !retLegacyEdit){showToast('اختر الفاتورة الأصلية للمرتجع');return;}
+  if(useInvoiceLink && !retInvoiceIds.length && !retLegacyEdit && !retNoInvoice){showToast('اختر الفاتورة الأصلية للمرتجع');return;}
   if(retLines.some(l=>!l.productId&&!l.productName.trim())){showToast('أدخل اسم المنتج لكل سطر');return;}
 
   // التحقق إن الكمية المرتجعة منطقية (مش أكبر من اللي اتباع فعلاً)
@@ -9361,7 +9373,7 @@ function saveReturn(){
     const _usedInvIds=[];
     _retSavedLines.forEach(l=>(l.alloc||[]).forEach(a=>{ if(!_usedInvIds.includes(a.invoiceId)) _usedInvIds.push(a.invoiceId); }));
     const _retInvIds=_usedInvIds.length?_usedInvIds:(useInvoiceLink?[...retInvoiceIds]:[]);
-    const ret={id:_oldRet?_oldRet.id:uid(),number:_oldRet?_oldRet.number:nextDocNumber(returns,'return'),..._scSeriesField(_oldRet),..._devField(_oldRet),clientId,invoiceId:_retInvIds[0],invoiceIds:_retInvIds.length?_retInvIds:undefined,date,lines:_retSavedLines,...(vatAmount>0?{vatAmount,vatRate:_docVatRate(_oldRet||_srcInvForVat)}:{}),total,cashRefund,...bkField(bookNo),...mobDocFields(_mobState.ret.c,_mobState.ret.d,_mobRP),createdAt:_oldRet?_oldRet.createdAt:new Date().toISOString()};
+    const ret={id:_oldRet?_oldRet.id:uid(),number:_oldRet?_oldRet.number:nextDocNumber(returns,'return'),..._scSeriesField(_oldRet),..._devField(_oldRet),clientId,invoiceId:_retInvIds[0],invoiceIds:_retInvIds.length?_retInvIds:undefined,date,lines:_retSavedLines,...(vatAmount>0?{vatAmount,vatRate:_docVatRate(_oldRet||_srcInvForVat)}:{}),total,cashRefund,...bkField(bookNo),...mobDocFields(_mobState.ret.c,_mobState.ret.d,_mobRP),...((retNoInvoice||(_oldRet&&_oldRet.noInvoice))?{noInvoice:true}:{}),createdAt:_oldRet?_oldRet.createdAt:new Date().toISOString()};
     if(_oldRet){ if(_oldRet.createdBy) ret.createdBy=_oldRet.createdBy; logActivity('edit','مردود مبيعات','#'+docNo(ret),(clients.find(c=>c.id===clientId)?.name||'')+' • '+fmt(total)+' ج'); }
     else if(isRestrictedRole()) ret.createdBy=currentRole;
     returns.push(ret);
@@ -9381,7 +9393,7 @@ function saveReturn(){
     // ميموري آخر سعر مردود مبيعات لكل صنف — بالتاريخ الفعلي مش بترتيب الحفظ
     retLines.forEach(l=>{ if(l.productId && Number(l.price)>0){ const p=stock.find(s=>s.id===l.productId); if(p && (!p.lastSaleReturnPriceDate || date>=p.lastSaleReturnPriceDate)){ p.lastSaleReturnPrice=Number(l.price); p.lastSaleReturnPriceDate=date; } } });
     save();
-    showRetForm=false;editReturnId=null;retLegacyEdit=false;retBookNo='';_mobState.ret={c:'',d:''};
+    showRetForm=false;editReturnId=null;retLegacyEdit=false;retNoInvoice=false;retBookNo='';_mobState.ret={c:'',d:''};
     retLines=[{id:uid(),productId:'',productName:'',qty:'',price:'',expiry:'',saleUnit:''}];
     retIsCashRefund=false;
     retInvoiceIds=[];
@@ -9407,6 +9419,7 @@ function editReturn(id){
   _mobState.ret={c:r.mobCommission||'',d:r.mobDiscount||''};
   retInvoiceIds=((r.invoiceIds&&r.invoiceIds.length)?r.invoiceIds:(r.invoiceId?[r.invoiceId]:[])).filter(iid=>invoices.some(i=>i.id===iid));
   retLegacyEdit=stock.length>0 && !retInvoiceIds.length; // مردود قديم من غير فاتورة أصلية: نسمح بتعديله من غير ما نجبره يربطه
+  retNoInvoice=!!r.noInvoice;
   showRetForm=true; retDetailId=null; retDetailFromClient=null;
   _retEditPrefill={clientId:r.clientId,date:r.date};
   renderReturns();
