@@ -948,7 +948,7 @@ body.sheet-open .sheet-ov{display:block;animation:sheetFade .22s ease;}
     <button onclick="doExportShare()" class="modal-btn" style="width:100%;background:#27AE60;color:#fff;border:none;border-radius:8px;padding:12px;font-weight:bold;cursor:pointer;margin-bottom:4px">📤 مشاركة لجوجل درايف الخاص بيك</button>
     <div class="modal-tiny" style="color:var(--tx-b2babb,#B2BABB);margin-bottom:14px;line-height:1.6">هتختار "حفظ في Drive" من القائمة اللي هتظهر، وبياناتك هتترفع في حساب جوجل درايف بتاعك انت شخصيًا — مش عندنا ولا عند حد تاني</div>
     <button onclick="document.getElementById('exportModal').style.display='none'" class="modal-btn" style="width:100%;background:var(--bg-ecf0f1,#ECF0F1);color:var(--tx-717d7e,#717D7E);border:none;border-radius:8px;padding:10px;cursor:pointer">إلغاء</button>
-    <div class="modal-tiny" style="color:var(--tx-b2babb,#B2BABB);text-align:center;margin-top:10px;direction:ltr">إصدار الصفحة: SM-2026-11-26-d</div>
+    <div class="modal-tiny" style="color:var(--tx-b2babb,#B2BABB);text-align:center;margin-top:10px;direction:ltr">إصدار الصفحة: SM-2026-12-07-a</div>
   </div>
 </div>
 
@@ -2950,12 +2950,21 @@ try{ if(document.readyState==='loading') document.addEventListener('DOMContentLo
 
 // حفظ async في IndexedDB
 const _idbSavedJson=Object.create(null);
+let _saveFailLast=0;
+function _saveFailed(key,e){
+  console.error('فشل حفظ البيانات:',key,e);
+  const now=Date.now();
+  if(now-_saveFailLast<30000) return; // منع إغراق المستخدم بنفس التنبيه
+  _saveFailLast=now;
+  try{ logActivity('error','حفظ البيانات','','فشل حفظ '+key+': '+((e&&e.message)||e)); }catch(_){}
+  try{ showToast('⚠️ تعذّر حفظ آخر تغيير على الجهاز — اتأكد من مساحة التخزين وجرّب تاني'); }catch(_){}
+}
 function _idbSetIfChanged(key,val){
   let s;
-  try{ s=JSON.stringify(val); }catch(e){ return idbSet(key,val); }
+  try{ s=JSON.stringify(val); }catch(e){ return idbSet(key,val).catch(err=>_saveFailed(key,err)); }
   if(_idbSavedJson[key]===s) return;
   _idbSavedJson[key]=s;
-  return idbSet(key,val).catch(e=>{ delete _idbSavedJson[key]; throw e; });
+  return idbSet(key,val).catch(e=>{ delete _idbSavedJson[key]; _saveFailed(key,e); });
 }
 const save=()=>{
   _idbSetIfChanged(KEYS.clients,clients);
@@ -2996,6 +3005,20 @@ const save=()=>{
   try{ _tabNotifySaved(); }catch(e){}
   try{ _syncOnSave(); }catch(e){} // تتبع التغييرات للمزامنة: خامل تمامًا لو الجهاز مش مربوط
 };
+
+// تسجيل الأخطاء غير المتوقعة في سجل النشاط (بحد أقصى مرة كل 10 ثواني لكل رسالة) عشان أي عطل عند عميل يبقى قابل للتشخيص بدل ما يضيع
+const _errLogSeen={};
+function _logUnexpected(kind,msg){
+  try{
+    const m=String(msg||'').slice(0,200); if(!m) return;
+    const now=Date.now(), k=kind+'|'+m;
+    if(_errLogSeen[k] && now-_errLogSeen[k]<10000) return;
+    _errLogSeen[k]=now;
+    logActivity('error',kind,'',m);
+  }catch(_){}
+}
+window.addEventListener('error',function(e){ _logUnexpected('خطأ غير متوقع',(e&&e.message)||''); });
+window.addEventListener('unhandledrejection',function(e){ const r=e&&e.reason; _logUnexpected('خطأ غير متوقع',(r&&r.message)||String(r||'')); });
 
 async function loadAllData(){
   const keys=[KEYS.clients,KEYS.invoices,KEYS.payments,KEYS.stock,KEYS.movements,KEYS.returns,KEYS.suppliers,KEYS.purchases,KEYS.supplierPayments,KEYS.purchaseReturns,KEYS.companyProfile,KEYS.expenses,KEYS.treasuryOpening,KEYS.repNotes,KEYS.clientNotes,KEYS.checksPayable,KEYS.checksReceivable,KEYS.bankAccounts,KEYS.chartOfAccounts,KEYS.journalEntries,KEYS.productions,KEYS.lowStockDefault,KEYS.expiryAlertMonths,KEYS.deletedIds,KEYS.docNumberCounters,KEYS.heldInvoices,KEYS.heldPurchases,KEYS.auditLog,KEYS.expenseCategories,KEYS.bankTransactions,KEYS.subStock,KEYS.subTransfers,KEYS.walletTransactions,KEYS.subCashTx];
@@ -3074,6 +3097,7 @@ async function loadAllData(){
   // بيلمس بس الأصناف اللي معندهاش ذاكرة سعر متسجلة أصلاً - ومبيغيّرش أي قيمة اتسجلت بالفعل
   // من الاستخدام العادي بعد إضافة الميزة، فآمن يشتغل في كل تحميل من غير ما يأثر على حاجة موجودة.
   backfillPriceMemoryFromHistory();
+  _sanitizeProfileAndUnits(); // تنقية الشعار/الوحدات بعد أي تحميل بيانات
   try{ _scBoot(); }catch(e){} // المزامنة: خاملة تمامًا لو الجهاز مش مربوط
   try{ _scUiInit(); }catch(e){} // شاشة الربط المخفية (7 ضغطات على سطر العنوان الفرعي)
 }
@@ -3155,6 +3179,7 @@ function postJournal(sourceType, sourceId, date, description, lines){
   const totalCredit=lines.reduce((s,l)=>s+(Number(l.credit)||0),0);
   if(Math.abs(totalDebit-totalCredit)>0.01){
     console.error('قيد غير متوازن (مدين ≠ دائن)، تم تجاهله:',sourceType,sourceId,totalDebit,totalCredit);
+    try{ logActivity('error','قيد غير متوازن',sourceType,'مدين '+totalDebit+' / دائن '+totalCredit+' — تم تجاهل القيد'); }catch(_){}
     return;
   }
   if(Math.abs(totalDebit)<0.01) return; // مفيش داعي نسجل قيد بصفر (بتسامح زي فحص التوازن فوق، عشان فروق فاصلة عائمة صغيرة جدًا ماتسجلش قيد وهمي)
@@ -4704,6 +4729,18 @@ async function _scUi(act,arg){
 // آمن للاستخدام سواء جوه نص عادي أو جوه قيمة attribute بين علامات تنصيص.
 const esc=(s)=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 
+// تنقية دفاعية عند التحميل/الاستيراد: الشعار لازم يكون صورة data-URL أو رابط http(s) نضيف،
+// ووحدة الصنف نص قصير من غير أي رموز HTML — أي قيمة جاية من ملف نسخة أو مزامنة وفيها كود بتتظبط قبل ما تترسم.
+function _sanitizeProfileAndUnits(){
+  try{
+    if(companyProfile && companyProfile.logo){
+      const lg=String(companyProfile.logo);
+      if(!/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=\s]+$/.test(lg) && !/^https?:\/\/[^\s"']+$/.test(lg)) companyProfile.logo='';
+    }
+    if(Array.isArray(stock)) stock.forEach(p=>{ if(p && typeof p.unit==='string') p.unit=p.unit.replace(/[<>&"'`]/g,'').slice(0,30); });
+  }catch(e){}
+}
+
 // تطبيع نص عربي لأغراض البحث فقط (مش للعرض ولا للحفظ): بيشيل التشكيل، يوحّد أشكال
 // الألف/الهمزة والياء/الألف المقصورة والتاء المربوطة/الهاء، ويتجاهل حالة الأحرف اللاتينية.
 // كده "أحمد"/"احمد"/"إحمد" و"مدرسه"/"مدرسة" بيتطابقوا في البحث، من غير ما نغيّر البيانات الأصلية
@@ -5270,7 +5307,8 @@ function _bkPayload(){
     expenses, expenseCategories, treasuryOpening, repNotes, clientNotes,
     checksPayable, checksReceivable, bankAccounts, bankTransactions, subStock, subTransfers, walletTransactions, subCashTx,
     chartOfAccounts, journalEntries, productions,
-    companyProfile, lowStockDefault, expiryAlertMonths, deletedIds, docNumberCounters
+    companyProfile, lowStockDefault, expiryAlertMonths, deletedIds, docNumberCounters,
+    heldInvoices, heldPurchases, auditLog
   };
 }
 function _applyBackupData(data){
@@ -5283,7 +5321,9 @@ function _applyBackupData(data){
   deletedIds=data.deletedIds||{};
 try{ DB.set('_delLegacySent',''); }catch(e){}
   docNumberCounters=data.docNumberCounters||{invoice:0, purchase:0, return:0, purchaseReturn:0};
+  heldInvoices=data.heldInvoices||[];heldPurchases=data.heldPurchases||[];auditLog=data.auditLog||[];
   seedExpenseCategoriesIfNeeded(); // احتياطًا لو النسخة المسترجعة قديمة ومفيهاش قائمة البنود لسه
+  _sanitizeProfileAndUnits();
 }
 // حفظ بروفايل الشركة محليًا + دفعه للمزامنة فورًا. (قبل كده الأماكن اللي بتعدّل بروفايل الشركة كانت بتحفظ
 // في IndexedDB بس من غير ما تنادي المزامنة، فالتعديل كان مش بيوصل للأجهزة التانية إلا لو حصل أي حفظ تاني
@@ -5542,7 +5582,7 @@ function printPosReceipt(inv, cashReceived){
   const body=`
     <div class="rcpt">
       <div class="rcpt-center">
-        ${companyProfile.logo?`<img class="rcpt-logo" src="${companyProfile.logo}">`:''}
+        ${companyProfile.logo?`<img class="rcpt-logo" src="${esc(companyProfile.logo)}">`:''}
         <div class="rcpt-title">${esc(companyProfile.name||'صديقك المحاسبي')}</div>
         ${companyProfile.phone?`<div class="rcpt-sub">${esc(companyProfile.phone)}</div>`:''}
         ${companyProfile.taxNumber?`<div class="rcpt-sub">رقم ضريبي: ${esc(companyProfile.taxNumber)}</div>`:''}
@@ -5693,7 +5733,7 @@ function _thermalOpenWinPrint(docTitle, bodyHtml){
 // رأس الإيصال: نفس بيانات المنشأة اللي بتظهر في إيصال الكاشير (اسم/تليفون/رقم ضريبي/لوجو)
 function _thermalHead(){
   return `<div class="rcpt-center">
-    ${companyProfile.logo?`<img class="rcpt-logo" src="${companyProfile.logo}">`:''}
+    ${companyProfile.logo?`<img class="rcpt-logo" src="${esc(companyProfile.logo)}">`:''}
     <div class="rcpt-title">${esc(companyProfile.name||'صديقك المحاسبي')}</div>
     ${companyProfile.phone?`<div class="rcpt-sub">${esc(companyProfile.phone)}</div>`:''}
     ${companyProfile.taxNumber?`<div class="rcpt-sub">رقم ضريبي: ${esc(companyProfile.taxNumber)}</div>`:''}
@@ -6046,7 +6086,7 @@ function renderCompanyBar(){
   if(companyProfile.name){
     bar.innerHTML=`
       <div onclick="openCompanyModal()" style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:11px;opacity:.9">
-        ${companyProfile.logo?`<img src="${companyProfile.logo}" style="width:18px;height:18px;border-radius:4px;object-fit:cover">`:''}
+        ${companyProfile.logo?`<img src="${esc(companyProfile.logo)}" style="width:18px;height:18px;border-radius:4px;object-fit:cover">`:''}
         <span><strong>${esc(companyProfile.name)}</strong>${companyProfile.phone?' — '+esc(companyProfile.phone):''}${companyProfile.taxNumber?' — رقم ضريبي: '+esc(companyProfile.taxNumber):''} ✏️</span>
       </div>`;
   }else{
@@ -6481,8 +6521,10 @@ function renderHome(){
   const monthPrefix=day.slice(0,7);
   const inMonth=d=>d && d.slice(0,7)===monthPrefix;
 
-  const salesToday=invoices.filter(i=>i.date===day).reduce((s,i)=>s+i.total,0);
-  const salesMonth=invoices.filter(i=>inMonth(i.date)).reduce((s,i)=>s+i.total,0);
+  // صافي المبيعات: إجمالي الفواتير من غير ضريبتها ناقص مرتجعات نفس الفترة بصافيها — عشان يطابق رقم «إقفال اليوم» الجاي من القيود
+  const _netDoc=d=>(Number(d.total)||0)-_docVat(d);
+  const salesToday=invoices.filter(i=>i.date===day).reduce((s,i)=>s+_netDoc(i),0)-returns.filter(r=>r.date===day).reduce((s,r)=>s+_netDoc(r),0);
+  const salesMonth=invoices.filter(i=>inMonth(i.date)).reduce((s,i)=>s+_netDoc(i),0)-returns.filter(r=>inMonth(r.date)).reduce((s,r)=>s+_netDoc(r),0);
   const collToday=payments.filter(p=>p.date===day).reduce((s,p)=>s+p.amount,0);
   const collMonth=payments.filter(p=>inMonth(p.date)).reduce((s,p)=>s+p.amount,0);
   const purchToday=purchases.filter(p=>p.date===day).reduce((s,p)=>s+p.total,0);
@@ -6521,7 +6563,7 @@ function renderHome(){
 
   const kpiGrid=`
     <div class="kpi-grid">
-      ${kpi('blue','🧾','إجمالي مبيعات اليوم',salesToday,`الشهر (إجمالي قبل المرتجعات): ${fmt(salesMonth)} ج`,goInvoicesToday)}
+      ${kpi('blue','🧾','صافي مبيعات اليوم',salesToday,`الشهر (صافي بعد المرتجعات): ${fmt(salesMonth)} ج`,goInvoicesToday)}
       ${kpi('green','💰','تحصيل اليوم',collToday,`الشهر: ${fmt(collMonth)} ج`,goPaymentsToday)}
       ${kpi('orange','📥','مشتريات اليوم',purchToday,`الشهر: ${fmt(purchMonth)} ج`,goPurchasesToday)}
       ${kpi('teal','📦','قيمة المخزون',stockValue,stockZeroCost?'⚠️ فيه أصناف من غير تكلفة':(stockHasGap?'⚠️ فيه أصناف محتاجة مراجعة':''),goReportsStock)}
@@ -6881,7 +6923,7 @@ function buildDocInnerHtml(title, bodyHtml, logoSvg){
         ${companyProfile.taxNumber?`<div style="font-size:12px;color:#717D7E;margin-top:2px">رقم ضريبي: ${esc(companyProfile.taxNumber)}</div>`:''}
       </div>` : `<div class="doc-title">صديقك المحاسبي</div>`;
   return `<div class="doc-header">
-      <div class="doc-header-left">${companyProfile.logo?`<img src="${companyProfile.logo}" style="width:50px;height:50px;border-radius:8px;object-fit:cover">`:''}${companyBlock}</div>
+      <div class="doc-header-left">${companyProfile.logo?`<img src="${esc(companyProfile.logo)}" style="width:50px;height:50px;border-radius:8px;object-fit:cover">`:''}${companyBlock}</div>
       ${/^كشف حساب( مورد)?: /.test(title)?'':`<div class="doc-meta">${esc(title)}</div>`}
     </div>
     ${bodyHtml}
@@ -7644,7 +7686,7 @@ function renderInvoices(){
         <div class="form-group">
           <div class="lbl">وحدة البيع</div>
           <select onchange="updateLineUnit('${l.id}',this.value)">
-            <option value="" ${!l.saleUnit?'selected':''}>${p.unit}</option>
+            <option value="" ${!l.saleUnit?'selected':''}>${esc(p.unit)}</option>
             ${subs.map(u=>`<option value="${u.id}" ${l.saleUnit===u.id?'selected':''}>${esc(u.name)}</option>`).join('')}
           </select>
         </div>`:'';})()}
@@ -8820,6 +8862,7 @@ function renderPayClientInvoices(){
   document.getElementById('pay_inv_row').innerHTML=`<div class="form-row"><div class="form-group"><div class="lbl">ربط بفاتورة (اختياري)</div><select id="pay_invoice"><option value="">— عام على الحساب —</option>${opts}</select></div></div>`;
 }
 
+let _payOverOk=false;
 function savePayment(){
   const clientId=document.getElementById('pay_client')?.value;
   const cashAmount=Number(document.getElementById('pay_amount')?.value||0);
@@ -8839,6 +8882,14 @@ function savePayment(){
   if(_oldPay && (_oldPay.isCashAuto||_oldPay.isDownPaymentAuto)){showToast('التحصيل ده اتسجل تلقائيًا مع فاتورة — عدّله من الفاتورة نفسها');return;}
   if(_oldPay && isRestrictedRole() && !roleCanModify(_oldPay)) return;
   const _vp=viaRead('pay',_oldPay); if(_vp===null) return;
+  // تحذير تجاوز المستحق (تأكيد بس، من غير منع): لو إجمالي التحصيل أكبر من اللي على العميل فعلًا نأكّد من المستخدم الأول
+  if(!_payOverOk){
+    const _dueAmt=clientBalance(clientId)+(_oldPay?(Number(_oldPay.amount)||0):0);
+    if(amount>0 && amount>_dueAmt+0.005){
+      showConfirm('إجمالي التحصيل ('+fmt(amount)+' ج) أكبر من المستحق الحالي على العميل ('+fmt(Math.max(_dueAmt,0))+' ج) — هيتسجل وهيعمل رصيد دائن للعميل. متأكد إنك عايز تكمل؟', function(){ _payOverOk=true; try{ savePayment(); } finally { _payOverOk=false; } });
+      return;
+    }
+  }
   const pay=_oldPay?{..._oldPay,clientId,invoiceId,amount,discount:discount||undefined,date,note,bookNo:bookNo||undefined}:{id:uid(),..._devField(),clientId,invoiceId,amount,discount:discount||undefined,date,note,...bkField(bookNo),createdAt:new Date().toISOString()};
   if(isMobileBiz()){ delete pay.mobCommission; delete pay.mobDiscount; Object.assign(pay,mobDocFields(_mobC,_mobD)); }
   if(_oldPay){
@@ -9052,7 +9103,7 @@ function renderReturns(){
         <div class="form-group">
           <div class="lbl">وحدة الإرجاع</div>
           <select onchange="updateRetLineUnit('${l.id}',this.value)">
-            <option value="" ${!l.saleUnit?'selected':''}>${p.unit}</option>
+            <option value="" ${!l.saleUnit?'selected':''}>${esc(p.unit)}</option>
             ${subs.map(u=>`<option value="${u.id}" ${l.saleUnit===u.id?'selected':''}>${esc(u.name)}</option>`).join('')}
           </select>
         </div>`:'';})()}
@@ -10972,6 +11023,9 @@ function importData(){
           // ملفات قديمة اتصدّرت قبل الإصلاح ده مش هيبقى فيها الحقول دي، فبنسيب البيانات المحلية زي ما هي بدل ما نمسحها بالغلط
           if(Array.isArray(data.repNotes)){repNotes=data.repNotes;}
           if(Array.isArray(data.clientNotes)){clientNotes=data.clientNotes;}
+          if(Array.isArray(data.heldInvoices)){heldInvoices=data.heldInvoices;}
+          if(Array.isArray(data.heldPurchases)){heldPurchases=data.heldPurchases;}
+          if(Array.isArray(data.auditLog)){auditLog=data.auditLog;}
           if(data.deletedIds&&typeof data.deletedIds==='object'){deletedIds=data.deletedIds;try{ DB.set('_delLegacySent',''); }catch(e){}}
           if(typeof data.treasuryOpening!=='undefined'){treasuryOpening=Number(data.treasuryOpening)||0;}else{oldFileWarning=true;}
           if(typeof data.lowStockDefault!=='undefined'){lowStockDefault=Number(data.lowStockDefault)||10;}
@@ -10998,6 +11052,7 @@ function importData(){
           __wipeUnresolved=false; DB.set('_wipeUnresolved',0); // بيانات حقيقية اتستوردت: الرفع السحابي يرجع للمكان الطبيعي
           seedAccountingIfNeeded();
           seedExpenseCategoriesIfNeeded();
+          _sanitizeProfileAndUnits();
           showToast('✅ تم استيراد البيانات بنجاح!');render();
         });
       }catch(err){showToast('حصل خطأ في قراءة الملف!');}
@@ -15147,6 +15202,7 @@ function renderSupPayTab(){
   formRestore(_sp2Snap); viaToggle('sp2');
 }
 
+let _supOverOk=false;
 function saveSupplierPaymentTab(){
   const supplierId=document.getElementById('sp2_supplier')?.value;
   const cashAmount=Number(document.getElementById('sp2_amount')?.value||0);
@@ -15162,6 +15218,14 @@ function saveSupplierPaymentTab(){
   if(_oldSp && _oldSp.isCheckAuto){showToast('السداد ده اتسجل تلقائيًا من شيك — عدّل حالة الشيك من تبويب البنوك');return;}
   if(_oldSp && (_oldSp.isCashAuto||_oldSp.isDownPaymentAuto)){showToast('السداد ده اتسجل تلقائيًا مع فاتورة مشتريات — عدّله من الفاتورة نفسها');return;}
   const _vp=viaRead('sp2',_oldSp); if(_vp===null) return;
+  // تحذير تجاوز المستحق (تأكيد بس، من غير منع): لو إجمالي السداد أكبر من اللي علينا للمورد فعلًا نأكّد من المستخدم الأول
+  if(!_supOverOk){
+    const _dueSup=supplierBalance(supplierId)+(_oldSp?(Number(_oldSp.amount)||0):0);
+    if(amount>0 && amount>_dueSup+0.005){
+      showConfirm('إجمالي السداد ('+fmt(amount)+' ج) أكبر من المستحق الحالي للمورد ('+fmt(Math.max(_dueSup,0))+' ج) — هيتسجل وهيعمل رصيد مدين عند المورد. متأكد إنك عايز تكمل؟', function(){ _supOverOk=true; try{ saveSupplierPaymentTab(); } finally { _supOverOk=false; } });
+      return;
+    }
+  }
   const sp=_oldSp?{..._oldSp,supplierId,amount,discount:discount||undefined,date,note,bookNo:bookNo||undefined}:{id:uid(),..._devField(),supplierId,amount,discount:discount||undefined,date,note,...bkField(bookNo),createdAt:new Date().toISOString()};
   if(_oldSp){
     supplierPayments=supplierPayments.filter(p=>p.id!==_oldSp.id);
