@@ -4924,7 +4924,12 @@ function agingReportRows(asOf){
 }
 const stockQty=(pid)=>movements.filter(m=>m.productId===pid).reduce((s,m)=>m.type==='in'?s+m.qty:s-m.qty,0);
 // الحد الفعلي لتنبيه "قارب على النفاذ" لصنف معين: لو ليه حد خاص بيه بيتستخدم، وإلا بيرجع للحد العام
+function isServiceItem(pid){ const p=stock.find(s=>s.id===pid); return !!(p&&p.isService); }
+// سعر الكارت المتعدّل يدويًا بيسبق ذاكرة آخر سعر؛ الأصناف اللي متعدلش سعرها بتفضل زي ما هي
+function defaultSalePrice(p){ if(!p)return 0; if(p.priceFixed&&Number(p.price)>0)return Number(p.price); return Number(p.lastSalePrice)||Number(p.price)||0; }
+function defaultPurchasePrice(p){ if(!p)return 0; if(p.costFixed&&Number(p.costPrice)>0)return Number(p.costPrice); return Number(p.lastPurchasePrice)||Number(p.costPrice)||0; }
 function lowStockThresholdFor(p){
+  if(p?.isService) return 0;
   const custom=Number(p?.lowStockThreshold);
   return custom>0?custom:(Number(lowStockDefault)||10);
 }
@@ -5488,7 +5493,7 @@ function _posOnProductPicked(){
   const existing=posCart.find(l=>l.productId===pid);
   if(existing){ existing.qty=(Number(existing.qty)||0)+1; }
   else{
-    const price=p.lastSalePrice?Number(p.lastSalePrice):(p.price?Number(p.price):0);
+    const price=defaultSalePrice(p);
     posCart.push({id:uid(),productId:p.id,productName:p.name,qty:1,price,unit:p.unit||''});
   }
   renderPos();
@@ -5945,7 +5950,7 @@ function renderPos(){
   const el=document.getElementById('tab-pos');
   if(!el)return;
   const _stockIdxPos=buildStockIndexes();
-  const stockOptsArr=stock.filter(p=>!isRawCategory(p)).map(p=>({id:p.id,label:p.name,sub:`الرصيد: ${_stockIdxPos.qty(p.id)}`+(p.barcode?` • 🏷️ ${p.barcode}`:''),code:p.barcode||''}));
+  const stockOptsArr=stock.filter(p=>!isRawCategory(p)).map(p=>({id:p.id,label:p.name,sub:(p.isService?'🩺 خدمة':`الرصيد: ${_stockIdxPos.qty(p.id)}`)+(p.barcode?` • 🏷️ ${p.barcode}`:''),code:p.barcode||''}));
   const subtotal=_posSubtotal();
   const cashNum=Number(posCashReceived)||0;
   const change=cashNum-subtotal;
@@ -7682,7 +7687,7 @@ function renderInvoices(){
   // stockOptsArr واحدة بتتبني قبل اللفة على سطور الفاتورة وتتستخدم لكل سطر، بدل ما تتبني
   // من الصفر (بمسح كل الحركات لكل صنف) في كل سطر على حدة - نفس المحتوى بالظبط لكل سطر أصلًا
   const _stockIdx4619=buildStockIndexes();
-  const stockOptsArrShared=stock.filter(p=>!isRawCategory(p)).map(p=>({id:p.id,label:p.name,sub:`الرصيد: ${_stockIdx4619.qty(p.id)}`+(p.barcode?` • 🏷️ ${p.barcode}`:''),code:p.barcode||''}));
+  const stockOptsArrShared=stock.filter(p=>!isRawCategory(p)).map(p=>({id:p.id,label:p.name,sub:(p.isService?'🩺 خدمة':`الرصيد: ${_stockIdx4619.qty(p.id)}`)+(p.barcode?` • 🏷️ ${p.barcode}`:''),code:p.barcode||''}));
   const invItemsCount=invLines.filter(l=>l.productId||(l.productName&&String(l.productName).trim())).length;
   const invDupCount=dupProductsCount(invLines);
   invLines=invLines.map(syncLineDisc); // نسبة الخصم بتتحسب من المبلغ لو السطر خصمه نقدي
@@ -7995,7 +8000,7 @@ function updateInvDownPayment(value){invDownPayment=Number(value)||0;rerenderInv
 function updateLine(id,field,value){
   invLines=invLines.map(l=>{
     if(l.id!==id)return l;
-    if(field==='productId'){const p=stock.find(s=>s.id===value);return {...l,productId:value,productName:p?.name||'',expiry:'',saleUnit:'',price:p?.lastSalePrice?Number(p.lastSalePrice):(p?.price?Number(p.price):l.price)};}
+    if(field==='productId'){const p=stock.find(s=>s.id===value);return {...l,productId:value,productName:p?.name||'',expiry:'',saleUnit:'',price:defaultSalePrice(p)||l.price};}
     return syncLineDisc({...l,[field]:['qty','price','discount','bonus','discAmt'].includes(field)?Number(value):value});
   });
   rerenderInvoiceFormKeepFields();
@@ -8096,7 +8101,7 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo=''){
   // التحقق من الكمية المتراكمة لكل صنف+تاريخ في الفاتورة
   const needed={};
   for(const l of invLines){
-    if(!l.productId) continue;
+    if(!l.productId || isServiceItem(l.productId)) continue;
     const key=l.productId+'|'+(l.expiry||'__any__');
     if(!needed[key]) needed[key]={productId:l.productId,expiry:l.expiry||'',total:0};
     needed[key].total+=lineMainQty(l)+lineMainBonus(l); // بالوحدة الأساسية للصنف دايمًا، حتى لو اتباعت السطر بوحدة تجزئة
@@ -8155,7 +8160,7 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo=''){
   reconcileCogsJournals(); // بيحسب ويرحّل تكلفة البضاعة المباعة لكل الفواتير (بما فيها دي) بمتوسط التكلفة الصحيح وقت كل عملية بيع — بدل حساب مكرر هنا كان ممكن يختلف عن نتيجة إعادة التسوية
   // خصم الكمية الفعلية + البونص من المخزن — دايمًا بالوحدة الأساسية للصنف حتى لو السطر اتباع بوحدة تجزئة
   invLines.forEach(l=>{
-    if(l.productId){
+    if(l.productId && !isServiceItem(l.productId)){
       const totalQty=lineMainQty(l)+lineMainBonus(l);
       const uLabel=lineUnitLabel(l);
       const soldNote=l.saleUnit?`${l.qty} ${uLabel}`:`${l.qty}`;
@@ -9121,7 +9126,7 @@ function renderReturns(){
   const _stockIdx5386=buildStockIndexes();
   const stockOptsArrShared=invMap
     ?stock.filter(p=>invMap[p.id]&&invMap[p.id].available>0.0001).map(p=>({id:p.id,label:p.name,sub:`متاح للإرجاع: ${fmtQty(invMap[p.id].available)}`+(p.barcode?` • 🏷️ ${p.barcode}`:''),code:p.barcode||''}))
-    :stock.filter(p=>!isRawCategory(p)).map(p=>({id:p.id,label:p.name,sub:`الرصيد: ${_stockIdx5386.qty(p.id)}`+(p.barcode?` • 🏷️ ${p.barcode}`:''),code:p.barcode||''}));
+    :stock.filter(p=>!isRawCategory(p)).map(p=>({id:p.id,label:p.name,sub:(p.isService?'🩺 خدمة':`الرصيد: ${_stockIdx5386.qty(p.id)}`)+(p.barcode?` • 🏷️ ${p.barcode}`:''),code:p.barcode||''}));
   const canAddRetLines=!useInvoiceLink||retInvoiceIds.length>0||retLegacyEdit||retNoInvoice;
   let linesHtml=retLines.map(l=>{
     const stockOptsArr=stockOptsArrShared;
@@ -9424,7 +9429,7 @@ function saveReturn(){
     }
     // المرتجع بيرجع للمخزن (وارد) — دايمًا بالوحدة الأساسية للصنف حتى لو الإرجاع كان بوحدة تجزئة
     retLines.forEach(l=>{
-      if(l.productId) movements.push({id:uid(),productId:l.productId,type:'in',qty:lineMainQty(l),date,note:'مردود مبيعات #'+docNo(ret)+(l.saleUnit?` (${l.qty} ${lineUnitLabel(l)})`:''),returnId:ret.id,expiry:l.expiry||''});
+      if(l.productId && !isServiceItem(l.productId)) movements.push({id:uid(),productId:l.productId,type:'in',qty:lineMainQty(l),date,note:'مردود مبيعات #'+docNo(ret)+(l.saleUnit?` (${l.qty} ${lineUnitLabel(l)})`:''),returnId:ret.id,expiry:l.expiry||''});
     });
     // ميموري آخر سعر مردود مبيعات لكل صنف — بالتاريخ الفعلي مش بترتيب الحفظ
     retLines.forEach(l=>{ if(l.productId && Number(l.price)>0){ const p=stock.find(s=>s.id===l.productId); if(p && (!p.lastSaleReturnPriceDate || date>=p.lastSaleReturnPriceDate)){ p.lastSaleReturnPrice=Number(l.price); p.lastSaleReturnPriceDate=date; } } });
@@ -9965,6 +9970,7 @@ function renderStockOverview(){
           <div class="form-group"><div class="lbl">📅 تاريخ صلاحية الرصيد الأول</div><input type="month" required id="p_opening_expiry" placeholder="اختر تاريخ الصلاحية" value="${dv('openingExpiry',_om?(_om.expiry||''):'')}" onchange="productFormDraft.openingExpiry=this.value"></div>
         </div>`:''}
         <div style="font-size:11px;color:var(--tx-717d7e,#717D7E);margin-bottom:6px">💡 لو حطيت رصيد أول (كمية)، احرص تدخل سعر الشراء/التكلفة تحت عشان قيمتها تظهر صح في تقاريرك المالية</div>`;})()}
+        <label style="display:flex;gap:8px;align-items:center;margin:8px 0;cursor:pointer"><input type="checkbox" id="p_service" style="width:auto" ${dv('isService',!!editingP?.isService)?'checked':''} onchange="productFormDraft.isService=this.checked"> 🩺 خدمة / كشف (إيراد من غير مخزون ولا تكلفة — سيب الرصيد وسعر الشراء فاضيين)</label>
         <div class="form-row">
           <div class="form-group"><div class="lbl">سعر البيع — اختياري</div><input type="number" id="p_price" min="0" value="${dv('price',editingP?(editingP.price||''):'')}" oninput="productFormDraft.price=this.value"></div>
           <div class="form-group"><div class="lbl">سعر الشراء/التكلفة — اختياري</div><input type="number" id="p_cost_price" min="0" value="${dv('costPrice',editingP?(editingP.costPrice||''):'')}" oninput="productFormDraft.costPrice=this.value"></div>
@@ -10071,7 +10077,11 @@ function saveProduct(){
   const activeIngredient=document.getElementById('p_active')?.value.trim()||'';
   const barcode=document.getElementById('p_barcode')?.value.trim()||'';
   const price=Number(document.getElementById('p_price')?.value||0);
-  const costPrice=Number(document.getElementById('p_cost_price')?.value||0);
+  const isService=!!document.getElementById('p_service')?.checked;
+  const costPrice=isService?0:Number(document.getElementById('p_cost_price')?.value||0);
+  if(isService && editProductId && (purchases.some(x=>(x.lines||[]).some(l=>l.productId===editProductId)) || movements.some(m=>m.productId===editProductId))){
+    if(!stock.find(x=>x.id===editProductId)?.isService){showToast('الصنف ده عليه حركة مخزن أو مشتريات — اعمل صنف جديد للخدمة');return;}
+  }
   const category=document.getElementById('p_category')?.value||'finished';
   const lowStockThreshold=Number(document.getElementById('p_low_stock_threshold')?.value||0);
   if(!name){showToast('أدخل اسم المنتج');return;}
@@ -10083,7 +10093,7 @@ function saveProduct(){
     const _openEl=document.getElementById('p_opening_qty');
     const _oldOpen=movements.find(m=>m.productId===p.id && m.note==='رصيد افتتاحي');
     const _oldOpenQty=_oldOpen?(Number(_oldOpen.qty)||0):0;
-    const _newOpenQty=_openEl?Number(_openEl.value||0):_oldOpenQty;
+    const _newOpenQty=isService?0:_openEl?Number(_openEl.value||0):_oldOpenQty;
     const _newOpenDate=document.getElementById('p_opening_date')?.value||(_oldOpen?_oldOpen.date:today());
     const _newOpenExpiry=document.getElementById('p_opening_expiry') ? (document.getElementById('p_opening_expiry').value||'') : (_oldOpen?(_oldOpen.expiry||''):'');
     if(!isFinite(_newOpenQty)||_newOpenQty<0){showToast('الرصيد الأول لازم يكون رقم صفر أو أكبر');return;}
@@ -10117,6 +10127,9 @@ function saveProduct(){
       if(fieldsCfg().manufacturer){ if(manufacturer)p.manufacturer=manufacturer; else delete p.manufacturer; }
       if(fieldsCfg().activeIngredient){ if(activeIngredient)p.activeIngredient=activeIngredient; else delete p.activeIngredient; }
       if(barcode)p.barcode=barcode; else delete p.barcode;
+      if(price!==(Number(p.price)||0)){ if(price>0)p.priceFixed=true; else delete p.priceFixed; }
+      if(costPrice!==(Number(p.costPrice)||0)){ if(costPrice>0)p.costFixed=true; else delete p.costFixed; }
+      if(isService)p.isService=true; else delete p.isService;
       if(price>0)p.price=price; else delete p.price;
       if(costPrice>0)p.costPrice=costPrice; else delete p.costPrice;
       if(lowStockThreshold>0)p.lowStockThreshold=lowStockThreshold; else delete p.lowStockThreshold;
@@ -10164,11 +10177,12 @@ function saveProduct(){
     }
     return;
   }
-  const openingQty=Number(document.getElementById('p_opening_qty')?.value||0);
+  const openingQty=isService?0:Number(document.getElementById('p_opening_qty')?.value||0);
   const openingDate=document.getElementById('p_opening_date')?.value||today();
   const openingExpiry=document.getElementById('p_opening_expiry')?.value||'';
   function _commitNewProduct(){
     const newProduct={id:uid(),name,unit,category};
+    if(isService)newProduct.isService=true;
     if(manufacturer)newProduct.manufacturer=manufacturer;
     if(activeIngredient)newProduct.activeIngredient=activeIngredient;
     if(barcode)newProduct.barcode=barcode;
@@ -12233,7 +12247,7 @@ function updateProductPrice(pid, val){
   const p=stock.find(p=>p.id===pid);
   if(!p)return;
   const price=Number(val||0);
-  if(price>0) p.price=price; else delete p.price;
+  if(price>0){ if(price!==(Number(p.price)||0))p.priceFixed=true; p.price=price; } else { delete p.price; delete p.priceFixed; }
   save();
 }
 function updateProductField(pid, field, val){
@@ -14782,7 +14796,7 @@ function togglePurPricePeek(lineId){
 function updatePurLine(id,field,value){
   purchaseLines=purchaseLines.map(l=>{
     if(l.id!==id)return l;
-    if(field==='productId'){const p=stock.find(s=>s.id===value);return {...l,productId:value,productName:p?.name||'',price:p?.lastPurchasePrice?Number(p.lastPurchasePrice):(p?.costPrice?Number(p.costPrice):l.price)};}
+    if(field==='productId'){const p=stock.find(s=>s.id===value);if(p?.isService){showToast('الخدمة مبتتشتريش — بتتباع بس');return l;}return {...l,productId:value,productName:p?.name||'',price:defaultPurchasePrice(p)||l.price};}
     return syncLineDisc({...l,[field]:['qty','price','discount','bonus','discAmt'].includes(field)?Number(value):value});
   });
   rerenderPurchaseFormKeepFields();
@@ -14824,6 +14838,7 @@ function checkPurchaseStockImpact(oldMovements,newLines){
 }
 
 function savePurchase(){
+  if(purchaseLines.some(l=>isServiceItem(l.productId))){showToast('في خدمة/كشف في فاتورة المشتريات — شيلها الأول');return;}
   const supplierId=document.getElementById('pur_supplier')?.value;
   const date=document.getElementById('pur_date')?.value||businessDate();
   const bookNo=String(document.getElementById('pur_bookno')?.value??purBookNo??'').trim();
@@ -15533,7 +15548,7 @@ function renderPurReturns(){
   const pretPurOptsArr=(pretUseLink&&pretSupSelected)?purchases.filter(x=>x.supplierId===pretSupSelected&&!purRetPurchaseIds.includes(x.id)).sort((a,b)=>tsKey(b).localeCompare(tsKey(a))).map(x=>({id:x.id,label:`فاتورة #${docNo(x)}${bkTxt(x)} - ${x.date} - ${fmt(x.total)} ج`})):[];
   const stockOptsArrShared=pretPurMap
     ?stock.filter(p=>pretPurMap[p.id]).map(p=>({id:p.id,label:p.name,sub:`كمية الفواتير: ${fmtQty(pretPurMap[p.id].qty)} • الرصيد: ${_stockIdx8673.qty(p.id)}`+(p.barcode?` • 🏷️ ${p.barcode}`:''),code:p.barcode||''}))
-    :stock.map(p=>({id:p.id,label:p.name,sub:`الرصيد: ${_stockIdx8673.qty(p.id)}`+(p.barcode?` • 🏷️ ${p.barcode}`:''),code:p.barcode||''}));
+    :stock.map(p=>({id:p.id,label:p.name,sub:(p.isService?'🩺 خدمة':`الرصيد: ${_stockIdx8673.qty(p.id)}`)+(p.barcode?` • 🏷️ ${p.barcode}`:''),code:p.barcode||''}));
   let linesHtml=purRetLines.map(l=>{
     const stockOptsArr=stockOptsArrShared;
     return `<div class="line-box">
@@ -17680,7 +17695,7 @@ AS_R.R_stock_low=function(c){
 };
 AS_R.R_stock_zero=function(c){
   var idx=buildStockIndexes();
-  var rows=(stock||[]).filter(function(p){ return idx.qty(p.id)<=0.0001; });
+  var rows=(stock||[]).filter(function(p){ return !p.isService && idx.qty(p.id)<=0.0001; });
   if(!rows.length) return AS_txt('مفيش صنف خلص.','شاشة الأصناف','stock');
   return AS_tbl(['الصنف'], rows.slice(0,10).map(function(r){ return [r.name]; }),rows.length+' صنف رصيده صفر','شاشة الأصناف','stock');
 };
