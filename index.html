@@ -2751,6 +2751,7 @@ function _confirmModalClose(result){
 // ====== مكوّن قائمة بحث قابلة لإعادة الاستخدام (searchable select) ======
 // options: [{id,label,sub}]  — بيولّد حقل نص + حقل مخفي بنفس الـ fieldId (زي ما كانت select عادية)
 let _sselData={}, _sselPruneScheduled=false;
+let _sselOpenId=null, _sselReposScheduled=false;
 function _sselPrune(){
   _sselPruneScheduled=false;
   Object.keys(_sselData).forEach(k=>{ if(!document.getElementById(k)) delete _sselData[k]; });
@@ -2760,33 +2761,91 @@ function _sselSchedulePrune(){
   _sselPruneScheduled=true;
   setTimeout(_sselPrune, 0);
 }
-function _sselCloseAll(e){
-  if(window._sselAutoScrolling) return;
-  if(e && e.target && e.target.classList && e.target.classList.contains('ssel-list')) return;
+function _sselHideAll(){
+  _sselOpenId=null;
   document.querySelectorAll('.ssel-list').forEach(l=>{ if(l.style.display==='block') l.style.display='none'; });
+}
+// فتح الكيبورد على الموبايل بيطلق resize/scroll (visualViewport والشيت) بعد ما القائمة فتحت بالتركيز —
+// قفلها عند أي resize/scroll كان بيخليها تختفي أول ما الكيبورد يفتح أو أول ما تكتب والصفحة تتحرك.
+// الصح: لو خانة البحث لسه مركّزة، القائمة تفضل مفتوحة وتعيد تموضعها ملاصقة للخانة؛
+// وتتقفل بس لو الخانة فقدت التركيز أو خرجت بره الجزء الظاهر من الشاشة.
+function _sselScheduleReposition(){
+  if(_sselReposScheduled) return;
+  _sselReposScheduled=true;
+  const run=()=>{
+    _sselReposScheduled=false;
+    if(!_sselOpenId) return;
+    const inp=document.getElementById(_sselOpenId+'_search');
+    const list=document.getElementById(_sselOpenId+'_list');
+    if(!inp || !list || document.activeElement!==inp){ _sselHideAll(); return; }
+    const r=inp.getBoundingClientRect();
+    const vv=window.visualViewport;
+    const visTop=vv?(vv.offsetTop||0):0;
+    const visBottom=vv?(visTop+vv.height):(window.innerHeight||0);
+    if(r.bottom<=visTop || r.top>=visBottom){ _sselHideAll(); return; }
+    _sselPositionList(inp, list);
+    list.style.display='block';
+  };
+  if(window.requestAnimationFrame) requestAnimationFrame(run); else setTimeout(run,0);
+}
+function _sselCloseAll(e){
+  if(e && e.target && e.target.closest && e.target.closest('.ssel-list')) return; // تمرير جوه القائمة نفسها
+  const inp=_sselOpenId?document.getElementById(_sselOpenId+'_search'):null;
+  if(inp && document.activeElement===inp){ _sselScheduleReposition(); return; }
+  _sselHideAll();
+}
+function _sselBlur(fieldId){
+  setTimeout(()=>{
+    const inp=document.getElementById(fieldId+'_search');
+    if(inp && document.activeElement===inp) return; // رجع التركيز لنفس الخانة بسرعة
+    const l=document.getElementById(fieldId+'_list');
+    if(l) l.style.display='none';
+    if(_sselOpenId===fieldId) _sselOpenId=null;
+  },200);
 }
 try{
   window.addEventListener('scroll', _sselCloseAll, true);
   window.addEventListener('resize', _sselCloseAll);
+  if(window.visualViewport){
+    window.visualViewport.addEventListener('resize', _sselCloseAll);
+    window.visualViewport.addEventListener('scroll', _sselCloseAll);
+  }
 }catch(e){}
 function _sselPositionList(inp, list){
   if(!inp||!inp.getBoundingClientRect) return;
   const r=inp.getBoundingClientRect();
   if(!r||(!r.width&&!r.height)) return;
+  // position:fixed إحداثياته من الـlayout viewport، والجزء الظاهر فعلًا (فوق الكيبورد) من الـvisualViewport —
+  // الخلط بينهم كان بيحط القائمة ورا الكيبورد/الفوتر عند القلب لفوق. هنا كل حساب بمكانه الصح:
+  // المساحة المتاحة من حدود الجزء الظاهر، والـtop/bottom من حدود الـlayout viewport.
   const vv=window.visualViewport;
+  const layoutH=window.innerHeight||800, layoutW=window.innerWidth||400;
+  let visTop=vv?(vv.offsetTop||0):0;
+  let visBottom=vv?(visTop+vv.height):layoutH;
   const tbH=(document.body.classList.contains('has-inv-taskbar') && !document.body.classList.contains('sheet-kb-open')) ? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--inv-tb'))||0) : 0;
-  const vh=(vv ? (vv.height + (vv.offsetTop||0)) : (window.innerHeight||800)) - tbH;
-  const spaceBelow=vh-r.bottom-8, spaceAbove=r.top-8;
-  list.style.left=Math.max(4,r.left)+'px';
-  list.style.width=Math.max(160,r.width)+'px';
+  if(tbH) visBottom=Math.min(visBottom, layoutH-tbH);
+  // جوه شيت إدخال: القائمة متغطيش فوتر الحفظ تحت ولا هيدر الشيت فوق
+  try{
+    const sheet=inp.closest && inp.closest('.card.entry-sheet.as-sheet');
+    if(sheet){
+      const foot=sheet.querySelector(':scope > .sheet-foot');
+      if(foot){ const fr=foot.getBoundingClientRect(); if(fr.top>r.bottom) visBottom=Math.min(visBottom, fr.top-4); }
+      const head=sheet.querySelector(':scope > .card-head');
+      if(head){ const hr=head.getBoundingClientRect(); if(hr.bottom<r.top) visTop=Math.max(visTop, hr.bottom+4); }
+    }
+  }catch(e){}
+  const spaceBelow=visBottom-r.bottom-8, spaceAbove=r.top-visTop-8;
+  const w=Math.min(Math.max(160,r.width), Math.max(120,layoutW-8));
+  list.style.width=w+'px';
+  list.style.left=Math.max(4,Math.min(r.left,layoutW-w-4))+'px';
   if(spaceBelow<160 && spaceAbove>spaceBelow){
     list.style.top='auto';
-    list.style.bottom=Math.max(4,vh-r.top+2)+'px';
-    list.style.maxHeight=Math.min(230,Math.max(100,spaceAbove))+'px';
+    list.style.bottom=Math.max(4,layoutH-r.top+2)+'px';
+    list.style.maxHeight=Math.max(48,Math.min(230,spaceAbove))+'px';
   }else{
     list.style.bottom='auto';
     list.style.top=(r.bottom+2)+'px';
-    list.style.maxHeight=Math.min(230,Math.max(100,spaceBelow))+'px';
+    list.style.maxHeight=Math.max(48,Math.min(230,spaceBelow))+'px';
   }
 }
 function searchableSelectHtml(fieldId, options, placeholder, selectedId, onPickExtra){
@@ -2799,7 +2858,7 @@ function searchableSelectHtml(fieldId, options, placeholder, selectedId, onPickE
       value="${sel?esc(sel.label):''}"
       oninput="_sselInput('${fieldId}')" onfocus="_sselFilter('${fieldId}')"
       onkeydown="_sselKeydown(event,'${fieldId}')"
-      onblur="setTimeout(()=>{const l=document.getElementById('${fieldId}_list');if(l)l.style.display='none';},200)">
+      onblur="_sselBlur('${fieldId}')">
     <input type="hidden" id="${fieldId}" value="${selectedId||''}">
     <div class="ssel-list" id="${fieldId}_list"></div>
   </div>`;
@@ -2832,6 +2891,7 @@ function _sselFilter(fieldId){
   }
   _sselPositionList(inp, list);
   list.style.display='block';
+  _sselOpenId=fieldId;
 }
 function _sselPick(fieldId, optId){
   const data=_sselData[fieldId];
@@ -2844,6 +2904,7 @@ function _sselPick(fieldId, optId){
   if(hidden)hidden.value=opt.id;
   if(search)search.value=opt.label;
   if(list)list.style.display='none';
+  if(_sselOpenId===fieldId) _sselOpenId=null;
   if(data.onPickExtra)(new Function(data.onPickExtra))();
 }
 // دعم قارئ الباركود USB: بيدخل الأرقام كأنه لوحة مفاتيح وبيبعت Enter في الآخر.
@@ -3588,79 +3649,113 @@ function productOpeningCost(p, openingMov){
   if(mc>0) return mc;
   return Number(p&&p.costPrice)||0;
 }
-function buildProductLedger(productId, ledgerCache, visiting){
+function _buildLedgerIndex(){
+  const by=(map,key,val)=>{ const a=map.get(key); if(a) a.push(val); else map.set(key,[val]); };
+  const idx={stockById:new Map(),opening:new Map(),subTransfers:new Map(),purchases:new Map(),purScale:new Map(),
+             prodOut:new Map(),prodIn:new Map(),invoices:new Map(),returns:new Map(),purchaseReturns:new Map(),movements:new Map()};
+  stock.forEach(p=>{ if(!idx.stockById.has(p.id)) idx.stockById.set(p.id,p); });
+  movements.forEach(m=>{
+    by(idx.movements,m.productId,m);
+    if(m.note==='رصيد افتتاحي' && !idx.opening.has(m.productId)) idx.opening.set(m.productId,m);
+  });
+  subTransfers.forEach(t=>by(idx.subTransfers,t.productId,t));
+  purchases.forEach(pur=>{
+    const pLines=pur.lines||[];
+    let scale=1;
+    if(pLines.length && pLines.every(l=>l.productId && !(idx.stockById.get(l.productId)||{}).isService)){
+      const purNet=(Number(pur.total)||0)-_docVat(pur);
+      const rawSum=pLines.reduce((sum,l)=>sum+(Number(l.qty)||0)*(Number(l.price)||0)*(1-(Number(l.discount)||0)/100)*(1-(Number(pur.overallDiscount)||0)/100),0);
+      if(rawSum>0 && Math.abs(purNet-rawSum)>1e-9 && Math.abs(purNet-rawSum)<1) scale=purNet/rawSum;
+    }
+    idx.purScale.set(pur,scale);
+    pLines.forEach(l=>by(idx.purchases,l.productId,[pur,l]));
+  });
+  productions.forEach(op=>{
+    by(idx.prodOut,op.outputProductId,op);
+    (op.inputs||[]).forEach(inp=>by(idx.prodIn,inp.productId,[op,inp]));
+  });
+  invoices.forEach(inv=>(inv.lines||[]).forEach(l=>by(idx.invoices,l.productId,[inv,l])));
+  returns.forEach(ret=>(ret.lines||[]).forEach(l=>by(idx.returns,l.productId,[ret,l])));
+  purchaseReturns.forEach(ret=>(ret.lines||[]).forEach(l=>by(idx.purchaseReturns,l.productId,[ret,l])));
+  return idx;
+}
+function buildProductLedger(productId, ledgerCache, visiting, idx){
   if(ledgerCache.has(productId)) return ledgerCache.get(productId);
   if(visiting.has(productId)) return [];
   visiting.add(productId);
-  const p=stock.find(s=>s.id===productId);
+  const p=idx?idx.stockById.get(productId):stock.find(s=>s.id===productId);
   if(!p){ visiting.delete(productId); ledgerCache.set(productId,[]); return []; }
 
   const events=[];
-  const openingMov=movements.find(m=>m.productId===productId && m.note==='رصيد افتتاحي');
+  const openingMov=idx?idx.opening.get(productId):movements.find(m=>m.productId===productId && m.note==='رصيد افتتاحي');
   const openCost=productOpeningCost(p, openingMov);
   if(openingMov && openCost>0){
     events.push({sortKey:'', kind:'in', qty:Number(openingMov.qty)||0, value:(Number(openingMov.qty)||0)*openCost});
   }
-  subTransfers.forEach(t=>{
+  (idx?(idx.subTransfers.get(productId)||[]):subTransfers).forEach(t=>{
     if(t.productId!==productId) return;
     const tq=Number(t.qty)||0, tc=Number(t.cost)||0;
     if(tq>0 && tc>0) events.push({sortKey:(t.date||'')+'|0|'+(t.createdAt||''), kind:'in', qty:tq, value:tq*tc});
   });
-  purchases.forEach(pur=>{
-    const pLines=pur.lines||[];
-    let scale=1;
-    if(pLines.length && pLines.every(l=>l.productId && !isServiceItem(l.productId))){
-      const purNet=(Number(pur.total)||0)-_docVat(pur);
-      const rawSum=pLines.reduce((s,l)=>s+(Number(l.qty)||0)*(Number(l.price)||0)*(1-(Number(l.discount)||0)/100)*(1-(Number(pur.overallDiscount)||0)/100),0);
-      if(rawSum>0 && Math.abs(purNet-rawSum)>1e-9 && Math.abs(purNet-rawSum)<1) scale=purNet/rawSum;
-    }
-    pLines.forEach(l=>{
-      if(l.productId!==productId) return;
-      const addedQty=Number(l.qty)+(Number(l.bonus)||0);
-      if(addedQty<=0) return;
-      const lineCost=Number(l.qty)*Number(l.price)*(1-(Number(l.discount)||0)/100)*(1-(Number(pur.overallDiscount)||0)/100)*scale;
-      events.push({sortKey:(pur.date||'')+'|0|'+(pur.createdAt||''), kind:'in', qty:addedQty, value:lineCost});
+  const _purPairs=idx?(idx.purchases.get(productId)||[]).map(([pur,l])=>[pur,l,idx.purScale.get(pur)])
+    :purchases.flatMap(pur=>{
+      const pLines=pur.lines||[];
+      if(!pLines.some(l=>l.productId===productId)) return [];
+      let scale=1;
+      if(pLines.length && pLines.every(l=>l.productId && !isServiceItem(l.productId))){
+        const purNet=(Number(pur.total)||0)-_docVat(pur);
+        const rawSum=pLines.reduce((sum,l)=>sum+(Number(l.qty)||0)*(Number(l.price)||0)*(1-(Number(l.discount)||0)/100)*(1-(Number(pur.overallDiscount)||0)/100),0);
+        if(rawSum>0 && Math.abs(purNet-rawSum)>1e-9 && Math.abs(purNet-rawSum)<1) scale=purNet/rawSum;
+      }
+      return pLines.filter(l=>l.productId===productId).map(l=>[pur,l,scale]);
     });
+  _purPairs.forEach(([pur,l,scale])=>{
+    const addedQty=Number(l.qty)+(Number(l.bonus)||0);
+    if(addedQty<=0) return;
+    const lineCost=Number(l.qty)*Number(l.price)*(1-(Number(l.discount)||0)/100)*(1-(Number(pur.overallDiscount)||0)/100)*scale;
+    events.push({sortKey:(pur.date||'')+'|0|'+(pur.createdAt||''), kind:'in', qty:addedQty, value:lineCost});
   });
-  productions.forEach(op=>{
-    if(op.outputProductId===productId){
+  if(idx){
+    (idx.prodOut.get(productId)||[]).forEach(op=>{
       const addedQty=Number(op.outputQty)||0;
       if(addedQty>0) events.push({sortKey:(op.date||'')+'|1|'+(op.createdAt||''), kind:'productionIn', qty:addedQty, op, sourceType:'production', sourceId:op.id});
-    }
-    (op.inputs||[]).forEach(inp=>{
-      if(inp.productId!==productId) return;
+    });
+    (idx.prodIn.get(productId)||[]).forEach(([op,inp])=>{
       const usedQty=Number(inp.qty)||0;
       if(usedQty>0) events.push({sortKey:(op.date||'')+'|2|'+(op.createdAt||''), kind:'out', qty:usedQty, fromProduction:true});
     });
-  });
-  invoices.forEach(inv=>{
-    (inv.lines||[]).forEach(l=>{
-      if(l.productId!==productId) return;
-      const qty=lineMainQty(l)+lineMainBonus(l); // بالوحدة الأساسية دايمًا، حتى لو السطر اتباع بوحدة تجزئة
-      if(qty<=0) return;
-      events.push({sortKey:(inv.date||'')+'|2|'+(inv.createdAt||''), kind:'out', qty, date:inv.date, sourceType:'invoice', sourceId:inv.id, lineRef:l});
+  }else{
+    productions.forEach(op=>{
+      if(op.outputProductId===productId){
+        const addedQty=Number(op.outputQty)||0;
+        if(addedQty>0) events.push({sortKey:(op.date||'')+'|1|'+(op.createdAt||''), kind:'productionIn', qty:addedQty, op, sourceType:'production', sourceId:op.id});
+      }
+      (op.inputs||[]).forEach(inp=>{
+        if(inp.productId!==productId) return;
+        const usedQty=Number(inp.qty)||0;
+        if(usedQty>0) events.push({sortKey:(op.date||'')+'|2|'+(op.createdAt||''), kind:'out', qty:usedQty, fromProduction:true});
+      });
     });
+  }
+  (idx?(idx.invoices.get(productId)||[]):invoices.flatMap(inv=>(inv.lines||[]).filter(l=>l.productId===productId).map(l=>[inv,l]))).forEach(([inv,l])=>{
+    const qty=lineMainQty(l)+lineMainBonus(l); // بالوحدة الأساسية دايمًا، حتى لو السطر اتباع بوحدة تجزئة
+    if(qty<=0) return;
+    events.push({sortKey:(inv.date||'')+'|2|'+(inv.createdAt||''), kind:'out', qty, date:inv.date, sourceType:'invoice', sourceId:inv.id, lineRef:l});
   });
-  returns.forEach(ret=>{
+  (idx?(idx.returns.get(productId)||[]):returns.flatMap(ret=>(ret.lines||[]).filter(l=>l.productId===productId).map(l=>[ret,l]))).forEach(([ret,l])=>{
     const singleInv=(!ret.invoiceIds || ret.invoiceIds.length<=1)?(ret.invoiceId||(ret.invoiceIds&&ret.invoiceIds[0])||''):'';
-    (ret.lines||[]).forEach(l=>{
-      if(l.productId!==productId) return;
-      const qty=lineMainQty(l);
-      if(qty<=0) return;
-      events.push({sortKey:(ret.date||'')+'|3|'+(ret.createdAt||''), kind:'returnIn', qty, date:ret.date, sourceType:'return', sourceId:ret.id, lineRef:l, retInvoiceId:singleInv});
-    });
+    const qty=lineMainQty(l);
+    if(qty<=0) return;
+    events.push({sortKey:(ret.date||'')+'|3|'+(ret.createdAt||''), kind:'returnIn', qty, date:ret.date, sourceType:'return', sourceId:ret.id, lineRef:l, retInvoiceId:singleInv});
   });
-  purchaseReturns.forEach(ret=>{
-    (ret.lines||[]).forEach(l=>{
-      if(l.productId!==productId) return;
-      const qty=Number(l.qty)||0;
-      if(qty<=0) return;
-      events.push({sortKey:(ret.date||'')+'|2|'+(ret.createdAt||''), kind:'out', qty, date:ret.date, sourceType:'purReturn', sourceId:ret.id, lineRef:l});
-    });
+  (idx?(idx.purchaseReturns.get(productId)||[]):purchaseReturns.flatMap(ret=>(ret.lines||[]).filter(l=>l.productId===productId).map(l=>[ret,l]))).forEach(([ret,l])=>{
+    const qty=Number(l.qty)||0;
+    if(qty<=0) return;
+    events.push({sortKey:(ret.date||'')+'|2|'+(ret.createdAt||''), kind:'out', qty, date:ret.date, sourceType:'purReturn', sourceId:ret.id, lineRef:l});
   });
 
   // حركات المخزن اليدوية: الوارد يدخل بمرحلة 0 والصادر بمرحلة 2 مع حفظ سبب الصرف (تالف/هالك يخصم من الأرباح)
-  movements.forEach(m=>{
+  (idx?(idx.movements.get(productId)||[]):movements).forEach(m=>{
     if(m.productId!==productId || !_isManualStockMovement(m)) return;
     const q=Number(m.qty)||0;
     if(!(q>0)) return;
@@ -3681,7 +3776,7 @@ function buildProductLedger(productId, ledgerCache, visiting){
       qty+=ev.qty; value+=ev.value; book+=ev.value;
       if(qty>0 && value>0) lastKnownAvg=value/qty;
     } else if(ev.kind==='productionIn'){
-      const rawCost=(ev.op.inputs||[]).reduce((s,inp)=>s+productLedgerAvgCostAt(inp.productId,ev.sortKey,ledgerCache,visiting)*(Number(inp.qty)||0),0);
+      const rawCost=(ev.op.inputs||[]).reduce((s,inp)=>s+productLedgerAvgCostAt(inp.productId,ev.sortKey,ledgerCache,visiting,idx)*(Number(inp.qty)||0),0);
       const totalCost=rawCost+(Number(ev.op.extraCost)||0);
       qty+=ev.qty; value+=totalCost; book+=totalCost;
       ev.costAmount=totalCost;
@@ -3724,8 +3819,8 @@ function buildProductLedger(productId, ledgerCache, visiting){
   return ledger;
 }
 // متوسط تكلفة صنف "قبل" لحظة معينة بالظبط (sortKey) — بيتستخدم جوه حساب تكلفة عمليات التصنيع اللي بتاخد أصناف تانية كخامة
-function productLedgerAvgCostAt(productId, sortKey, ledgerCache, visiting){
-  const ledger=buildProductLedger(productId, ledgerCache, visiting);
+function productLedgerAvgCostAt(productId, sortKey, ledgerCache, visiting, idx){
+  const ledger=buildProductLedger(productId, ledgerCache, visiting, idx);
   const p=stock.find(s=>s.id===productId);
   let cost=(p&&p.costPrice)||0;
   for(const step of ledger){
@@ -3738,9 +3833,9 @@ function productLedgerAvgCostAt(productId, sortKey, ledgerCache, visiting){
 // ledgerCache اختياري: لو بتتنادى جوه لفّة على أصناف كتير مع بعض (تقرير قيمة المخزون مثلاً)،
 // مرّر Map واحدة مشتركة للّفة كلها بدل ما كل نداء يبني الـledger من الصفر لكل صنف — نفس النتيجة
 // بالظبط، وأي نداء قديم من غير الباراميتر ده هيفضل شغال زي ما هو تمامًا (بيبني Map جديدة لوحده).
-function productAvgCost(productId, ledgerCache){
+function productAvgCost(productId, ledgerCache, idx){
   const cache=ledgerCache||new Map();
-  const ledger=buildProductLedger(productId, cache, new Set());
+  const ledger=buildProductLedger(productId, cache, new Set(), idx);
   const p=stock.find(s=>s.id===productId);
   if(ledger.length===0) return (p&&p.costPrice)||0;
   const last=ledger[ledger.length-1];
@@ -3761,15 +3856,15 @@ function _isManualStockMovement(m){
 //   gap > 0 : كمية فعلية مش داخلة في الدفاتر (غالبًا رصيد أول/إضافة من غير سعر تكلفة)
 //   gap < 0 : الدفاتر فيها كمية أكتر من الفعلي (غالبًا بيع/صرف بتاريخ قبل تاريخ الشراء)
 function computeInventoryBook(){
-  const idx=buildStockIndexes(), cache=new Map();
+  const idx=buildStockIndexes(), cache=new Map(), _ledgerIdx=_buildLedgerIndex();
   let total=0;
   const rows=stock.map(p=>{
     const qty=idx.qty(p.id);
-    const ledger=buildProductLedger(p.id,cache,new Set());
+    const ledger=buildProductLedger(p.id,cache,new Set(),_ledgerIdx);
     const last=ledger.length?ledger[ledger.length-1]:null;
     const bookQty=last?last.qtyAfter:0;
     const value=last?last.bookAfter:0;
-    const cost=productAvgCost(p.id,cache);
+    const cost=productAvgCost(p.id,cache,_ledgerIdx);
     let gap=qty-bookQty; if(Math.abs(gap)<1e-6) gap=0;
     total+=value;
     return {p,qty,bookQty,cost,value,gap};
@@ -3882,10 +3977,11 @@ function repairInventoryJournals(){
 // وbyInvoice/byReturn (إجمالي لكل فاتورة/مرتجع) — أي تقرير أو قيد محتاج "تكلفة وقت البيع الصح" بيستخدم الخرائط دي بدل ما يعيد الحساب بنفسه
 function buildCogsMaps(){
   const cache=new Map();
+  const _ledgerIdx=_buildLedgerIndex();
   const byLine=new Map(), byInvoice=new Map(), byReturn=new Map(), byPurReturn=new Map(), byProduction=new Map(), byAdjust=new Map();
   let bookTotal=0; // مجموع القيمة الدفترية لكل الأصناف (نفس رقم تقرير قيمة المخزون قبل التقريب لصفر)
   stock.forEach(p=>{
-    const ledger=buildProductLedger(p.id, cache, new Set());
+    const ledger=buildProductLedger(p.id, cache, new Set(), _ledgerIdx);
     if(ledger.length) bookTotal+=ledger[ledger.length-1].bookAfter;
     ledger.forEach(step=>{
       if(!step.sourceType) return;
@@ -8207,6 +8303,7 @@ let invDownPayment=0; // سداد دفعة أولى اختياري لفاتور�
 let showInvForm=false;
 let editInvoiceId=null;
 let invSearch='';
+let invShowLimit=200, _invShowFilterKey=''; // عرض أول 200 فاتورة بس في القائمة (الإجمالي بيتحسب على الكل) — رسم آلاف الصفوف كان بيعلّق الحفظ على الموبايل
 let invFromDate='',invToDate='';
 // فواتير معلقة: تعليق مؤقت لفاتورة جديدة نص كتابتها (عميل + أصناف + خصم + كاش) عشان تخدم عميل تاني
 // وترجعلها بعدين بالظبط زي ما سبتها، بدون ما تفقد أي بيانات
@@ -8338,15 +8435,19 @@ function renderInvoices(){
   if(invDetailId){renderInvDetail();return;}
   // في وضع العامل: يشوف بس الفواتير اللي سجّلها هو (علامة createdBy)، مش كل فواتير المحل
   const roleBase = isRestrictedRole() ? invoices.filter(inv=>roleCanSee(inv)) : invoices;
-  const filtered=[...roleBase].filter(inv=>{
-    const c=clients.find(c=>c.id===inv.clientId);
-    const matchesSearch=!invSearch||normalizeAr(c?.name).includes(normalizeAr(invSearch))||String(docNo(inv)).includes(invSearch)||bkMatch(inv,invSearch);
+  const _clientById=new Map(clients.map(c=>[c.id,c]));
+  const _invSearchNorm=invSearch?normalizeAr(invSearch):'';
+  const filtered=roleBase.filter(inv=>{
+    const c=_clientById.get(inv.clientId);
+    const matchesSearch=!invSearch||normalizeAr(c?.name).includes(_invSearchNorm)||String(docNo(inv)).includes(invSearch)||bkMatch(inv,invSearch);
     const matchesDate=(!invFromDate||inv.date>=invFromDate)&&(!invToDate||inv.date<=invToDate);
     return matchesSearch&&matchesDate;
-  }).sort((a,b)=>tsKey(b).localeCompare(tsKey(a)));
+  }).map(inv=>[tsKey(inv),inv]).sort((a,b)=>b[0].localeCompare(a[0])).map(x=>x[1]);
   const invPeriodTotal=filtered.reduce((s,i)=>s+i.total,0);
-  const rows=filtered.map(inv=>{
-    const c=clients.find(c=>c.id===inv.clientId);
+  const _filterKey=invSearch+'|'+invFromDate+'|'+invToDate;
+  if(_filterKey!==_invShowFilterKey){ _invShowFilterKey=_filterKey; invShowLimit=200; }
+  const rows=filtered.slice(0,invShowLimit).map(inv=>{
+    const c=_clientById.get(inv.clientId);
     return `<tr>
       <td>${docNo(inv)}${bkSub(inv)}</td><td style="white-space:nowrap">${esc(c?.name||'—')}${inv.isCash?' <span class="badge green">💵 كاش</span>':''}</td><td style="white-space:nowrap;font-size:11.5px">${dtCell(inv)}</td>
       <td style="font-weight:bold;color:var(--tx-1a5276,#1A5276);white-space:nowrap;font-size:12px">${fmt(inv.total)} ج</td>
@@ -8509,9 +8610,9 @@ function renderInvoices(){
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
           ${vatAmount>0?`<div style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-bottom:2px">قبل الضريبة: ${fmt(netTotal)} ج + ضريبة قيمة مضافة (${_docVatRate(editingInv||null)}%): ${fmt(vatAmount)} ج</div>`:''}<div><div style="font-weight:bold;font-size:16px;color:var(--tx-1a5276,#1A5276)">الإجمالي: ${fmt(total)} جنيه</div><div style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-top:2px">📦 عدد الأصناف: <b>${invItemsCount}</b>${invDupCount>0?` <span style="color:var(--tx-9c640c,#9C640C);font-weight:bold">• 🔁 ${invDupCount} ${invDupCount===1?'صنف متكرر':'أصناف متكررة'}</span>`:''}</div></div>
           <div class="btn-row">
-            <button class="btn ${editingInv?'orange':'green'}" onclick="saveActiveTab()">${editingInv?'✓ حفظ التعديل':'✓ حفظ الفاتورة'}</button>
-            ${!editingInv?`<button class="btn-outline" style="border-color:#D68910;color:var(--tx-d68910,#D68910)" onclick="holdCurrentInvoice()">⏸️ علّق الفاتورة</button>`:''}
-            <button class="btn-outline" onclick="closeOpenTab(activeOpenId)">إلغاء</button>
+            <button class="btn ${editingInv?'orange':'green'}" onclick="saveActiveTab('${activeOpenId||''}')">${editingInv?'✓ حفظ التعديل':'✓ حفظ الفاتورة'}</button>
+            ${!editingInv?`<button class="btn-outline" style="border-color:#D68910;color:var(--tx-d68910,#D68910)" onclick="holdCurrentInvoice('${activeOpenId||''}')">⏸️ علّق الفاتورة</button>`:''}
+            <button class="btn-outline" onclick="cancelInvoiceForm('${activeOpenId||''}')">إلغاء</button>
           </div>
         </div>
       </div>
@@ -8533,6 +8634,7 @@ function renderInvoices(){
       </div>
     </div>
     ${filtered.length===0?'<div class="empty">لا توجد فواتير</div>':`<div class="card tbl-wrap"><table><thead><tr><th>#</th><th>العميل</th><th>التاريخ</th><th>الإجمالي</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${filtered.length>invShowLimit?`<div style="text-align:center;margin-top:8px"><button class="btn-outline" onclick="invShowLimit+=500;renderInvoices()">عرض المزيد (${invShowLimit} من ${filtered.length})</button></div>`:''}
     <div style="background:var(--bg-ebf5fb,#EBF5FB);border-radius:8px;padding:10px 14px;margin-top:8px;display:flex;justify-content:space-between;align-items:center;font-weight:bold;color:var(--tx-1a5276,#1A5276)">
       <span>إجمالي الفواتير (${filtered.length} فاتورة) — قبل المرتجعات</span><span>${fmt(invPeriodTotal)} ج</span>
     </div>`}`;
@@ -8995,9 +9097,20 @@ function _autoHoldInvoiceIfOpen(){
   return true;
 }
 
+// درع ضغطات قصير بعد حفظ ناجح: الضغطة التانية من ضغطة مزدوجة (أو ضغطة اتعملت أثناء تجميد
+// الواجهة في حفظ بطيء) بتتسلّم بعد انتهاء الحفظ على زرار التاب التالي اللي اتفعّل تلقائيًا في
+// نفس المكان، فكانت بتحفظه/تعلّقه/تلغيه بالغلط رغم حماية expectedTabId (العنصر نفسه جديد).
+// الدرع 800ms على التاب اللي اتفعّل تلقائيًا بس: حفظ مقصود بعده يعمل عادي، وتبديل تاب يدويًا
+// أو فتح فاتورة جديدة مش بيتعطّل، وفشل الحفظ مبيفعّلش الدرع أصلًا.
+let _invSaveShieldUntil=0, _invSaveShieldTabId=null;
+function _invSaveShieldBlocks(){ return Date.now()<_invSaveShieldUntil && !!activeOpenId && activeOpenId===_invSaveShieldTabId; }
+function _armInvSaveShield(){ _invSaveShieldTabId=activeOpenId; _invSaveShieldUntil=Date.now()+800; }
+
 // زرار "⏸️ علّق الفاتورة" جوه فورم فاتورة جديدة — بتتحفظ زي ما هي بالظبط (عميل/أصناف/خصم/كاش)
 // في قايمة الفواتير المعلقة، والفورم بيتفضى فورًا عشان تبدأ فاتورة جديدة لعميل تاني
-function holdCurrentInvoice(){
+function holdCurrentInvoice(expectedTabId){
+  if(expectedTabId && expectedTabId!==activeOpenId) return; // ضغطة بائتة على زرار تاب اتحفظ/اتقفل خلاص
+  if(_invSaveShieldBlocks()) return; // ضغطة بائتة بعد حفظ ناجح وقعت على علّق التاب التالي
   // فيه تاب مفتوح في شريط المهام؟ زرار "علّق" بيقفل التاب وبيعلّقه في "فواتير معلقة"
   if(activeOpenId){ closeOpenTab(activeOpenId); return; }
   const draft=_captureCurrentDraft();
@@ -9149,7 +9262,9 @@ function activateOpenTab(id){
   renderInvoices(); renderInvoiceTaskbar();
 }
 // تصغير الفاتورة الحالية (تقفل الفورم وتفضل في الشريط)
-function minimizeActiveTab(){
+function minimizeActiveTab(expectedTabId){
+  if(expectedTabId && expectedTabId!==activeOpenId) return;
+  if(expectedTabId && _invSaveShieldBlocks()) return; // زرار تصغير الشريط بس؛ قفل الشيت بالرجوع/الخلفية مش بيتعطّل
   _captureTabDraft();
   showInvForm=false;
   _saveOpenTabs();
@@ -9183,17 +9298,46 @@ function closeOpenTab(id){
   renderInvoices(); renderInvoiceTaskbar();
 }
 // حفظ التاب النشط — بيمر على نفس saveInvoice() القديم بالظبط
-function saveActiveTab(){
+let _invSaving=false;
+function cancelInvoiceForm(expectedTabId){
+  if(expectedTabId ? expectedTabId!==activeOpenId : !!activeOpenId) return; // ضغطة بائتة
+  if(_invSaveShieldBlocks()) return; // ضغطة بائتة بعد حفظ ناجح وقعت على إلغاء التاب التالي
+  closeOpenTab(activeOpenId);
+}
+// بعد حفظ ناجح فعلي: التاب نفسه وأي تاب تاني لنفس المعلّقة وأي نسخة معلّقة بنفس المعرّف يتشالوا كلهم،
+// فماتفضلش الفاتورة ظاهرة في شريط المهام ولا في كارت المعلّقة ولا ينفع تتحفظ تاني من بقاياها.
+// فشل الحفظ (تحقق/رفض) مبيعدّيش من هنا أصلًا، فالمسودة بتفضل زي ما هي.
+function _cleanupSavedTab(id, heldId){
+  openInvoices=openInvoices.filter(t=>t.id!==id && !(heldId && t.heldId===heldId));
+  if(heldId && heldInvoices.some(h=>h.id===heldId)){
+    recordDeletion('heldInvoices',heldId);
+    heldInvoices=heldInvoices.filter(h=>h.id!==heldId);
+    save();
+  }
+  activeOpenId=null;
+  _activateNextTab();
+  _saveOpenTabs();
+  renderInvoices(); renderInvoiceTaskbar();
+}
+function saveActiveTab(expectedTabId){
+  if(expectedTabId && expectedTabId!==activeOpenId) return; // ضغطة بائتة/مزدوجة: التاب ده اتحفظ واتشال، ماتحفظش اللي بعده بالغلط
+  if(_invSaveShieldBlocks()) return; // ضغطة تانية على نفس الإحداثيات وقعت على حفظ التاب التالي المفعّل تلقائيًا
+  if(_invSaving) return;
   if(!activeOpenId) return saveInvoice();
   const id=activeOpenId;
-  const res=saveInvoice();
-  if(res && !showInvForm){
-    openInvoices=openInvoices.filter(t=>t.id!==id);
-    activeOpenId=null;
-    _activateNextTab();
-    _saveOpenTabs();
-    renderInvoices(); renderInvoiceTaskbar();
-  }
+  const tab=_tabById(id);
+  const heldId=tab&&tab.heldId;
+  const beforeIds=new Set(invoices.map(i=>i.id));
+  _invSaving=true;
+  let res;
+  try{
+    res=saveInvoice();
+  }catch(e){
+    // لو الفاتورة اتسجلت فعلًا وبعدين حصل خطأ في العرض، التاب لازم يتنضّف برضه وإلا هيتحفظ تاني نسخة مكررة
+    if(invoices.some(i=>!beforeIds.has(i.id))){ try{ _cleanupSavedTab(id,heldId); _armInvSaveShield(); }catch(_){} }
+    throw e;
+  }finally{ _invSaving=false; }
+  if(res && !showInvForm){ _cleanupSavedTab(id,heldId); _armInvSaveShield(); }
   return res;
 }
 // شريط المهام السفلي
@@ -9219,7 +9363,7 @@ function renderInvoiceTaskbar(){
     </div>`;
   };
   bar.innerHTML=`<div style="display:flex;align-items:center;gap:6px;flex:1 1 auto;overflow-x:auto;padding-bottom:2px">${vis.map(chip).join('')}</div>
-    ${showInvForm?`<button onclick="minimizeActiveTab()" title="تصغير" style="background:#2C6E7F;color:#fff;border:none;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:bold;white-space:nowrap;cursor:pointer;flex:0 0 auto">– تصغير</button>`:''}
+    ${showInvForm?`<button onclick="minimizeActiveTab('${activeOpenId||''}')" title="تصغير" style="background:#2C6E7F;color:#fff;border:none;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:bold;white-space:nowrap;cursor:pointer;flex:0 0 auto">– تصغير</button>`:''}
     <button onclick="newInvoiceTab()" style="background:#1ABC9C;color:#fff;border:none;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:bold;white-space:nowrap;cursor:pointer;flex:0 0 auto">＋ فاتورة</button>`;
   document.body.classList.add('has-inv-taskbar');
   try{ const _h=Math.ceil(bar.getBoundingClientRect().height||bar.offsetHeight||50); document.documentElement.style.setProperty('--inv-tb', _h+'px'); }catch(e){}
@@ -9287,6 +9431,7 @@ function resumeHeldInvoice(id){
     _t.lines=JSON.parse(JSON.stringify(invLines)); _t.overallDiscount=invOverallDiscount; _t.overallDiscountMode=invOvMode;
     _t.overallDiscountAmt=invOvAmt; _t.downPayment=invDownPayment; _t.mob={c:_mobState.inv.c,d:_mobState.inv.d};
     _t.createdBy=held.createdBy||currentRole;
+    _t.heldId=id; // عشان الحفظ الناجح ينضّف أي بقايا لنفس المعلّقة (تاب/نسخة معلّقة) وماتفضلش ظاهرة بعد الحفظ
     openInvoices.push(_t); activeOpenId=_t.id; _saveOpenTabs(); }
   save();
   renderInvoices();
