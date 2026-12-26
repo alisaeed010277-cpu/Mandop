@@ -389,8 +389,11 @@ tr:nth-child(odd) td{background:var(--bg-fdfefe,#FDFEFE);}
 .home-alerts-row>.card{flex:1 1 280px;margin-bottom:0;}
 .search-row{display:flex;gap:8px;margin-bottom:10px;}
 .ssel-wrap{position:relative;}
-.ssel-input{width:100%;border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:6px;padding:8px 10px;box-sizing:border-box;font-size:14px;}
-.ssel-list{display:none;position:fixed;z-index:10050;background:var(--bg-fff,#fff);border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:8px;max-height:230px;overflow-y:auto;min-width:160px;box-shadow:0 6px 22px rgba(0,0,0,.22);}
+.ssel-input{width:100%;border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:6px;padding:8px 10px;box-sizing:border-box;font-size:16px;}
+/* القائمة absolute ملاصقة لخانتها (مش fixed): سفاري آيفون بيقيس getBoundingClientRect من أعلى الجزء
+   الظاهر أثناء بانّ الكيبورد بينما fixed من الـlayout viewport، فأي top محسوب من rect كان بيحط
+   القائمة بره الجزء الظاهر أو يخفيها. absolute بيتحرك مع الخانة في كل المحركات والكيبورد والزوم. */
+.ssel-list{display:none;position:absolute;left:0;right:0;top:calc(100% + 2px);z-index:10050;background:var(--bg-fff,#fff);border:1px solid var(--bd-d5d8dc,#D5D8DC);border-radius:8px;max-height:230px;overflow-y:auto;box-shadow:0 6px 22px rgba(0,0,0,.22);}
 .ssel-item{padding:10px 12px;border-bottom:1px solid var(--bd-f2f3f4,#F2F3F4);cursor:pointer;font-size:14px;}
 .ssel-item:last-child{border-bottom:none;}
 .ssel-item:active,.ssel-item.hover{background:var(--bg-ebf5fb,#EBF5FB);}
@@ -447,7 +450,7 @@ input.pl-manu,input.pl-active{border:1px solid var(--bd-d5d8dc,#D5D8DC);border-r
 
 /* ===== Toast ===== */
 #toastContainer{position:fixed;bottom:74px;left:0;right:0;z-index:155000;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;padding:0 16px;}
-.toast{pointer-events:auto;max-width:420px;width:auto;padding:11px 18px;border-radius:10px;color:#fff;font-size:13px;font-weight:bold;box-shadow:0 4px 14px rgba(0,0,0,.25);text-align:center;line-height:1.6;white-space:pre-line;animation:toastIn .25s ease both;}
+.toast{pointer-events:none;max-width:420px;width:auto;padding:11px 18px;border-radius:10px;color:#fff;font-size:13px;font-weight:bold;box-shadow:0 4px 14px rgba(0,0,0,.25);text-align:center;line-height:1.6;white-space:pre-line;animation:toastIn .25s ease both;}
 .toast.leaving{animation:toastOut .25s ease both;}
 .toast.success{background:#1E8449;}
 .toast.error{background:#C0392B;}
@@ -2770,6 +2773,29 @@ function _sselHideAll(){
 // قفلها عند أي resize/scroll كان بيخليها تختفي أول ما الكيبورد يفتح أو أول ما تكتب والصفحة تتحرك.
 // الصح: لو خانة البحث لسه مركّزة، القائمة تفضل مفتوحة وتعيد تموضعها ملاصقة للخانة؛
 // وتتقفل بس لو الخانة فقدت التركيز أو خرجت بره الجزء الظاهر من الشاشة.
+// حدود الجزء الظاهر فعلًا (فوق الكيبورد) بإحداثيات getBoundingClientRect نفسها.
+// كروم بيقيس rect من الـlayout viewport وسفاري آيفون بيقيسه من أعلى الجزء الظاهر أثناء
+// بانّ الكيبورد، فمقارنة rect بـvisualViewport.offsetTop مباشرة كانت بتخفي القائمة على
+// آيفون. عنصر قياس fixed عند top:0 بيكشف أصل إحداثيات rect في المحرك الحالي:
+// قراءته 0 في كروم و-offsetTop في سفاري، ومنها الحدود الصح في النظامين.
+let _sselProbe=null;
+function _sselVisBounds(){
+  const vv=window.visualViewport;
+  const layoutH=window.innerHeight||800, layoutW=window.innerWidth||400;
+  if(!vv) return {top:0,bottom:layoutH,left:0,right:layoutW};
+  let originTop=0, originLeft=0;
+  try{
+    if(!_sselProbe || !document.body.contains(_sselProbe)){
+      _sselProbe=document.createElement('div');
+      _sselProbe.style.cssText='position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;';
+      document.body.appendChild(_sselProbe);
+    }
+    const pr=_sselProbe.getBoundingClientRect();
+    originTop=pr.top+(vv.offsetTop||0);
+    originLeft=pr.left+(vv.offsetLeft||0);
+  }catch(e){}
+  return {top:originTop,bottom:originTop+vv.height,left:originLeft,right:originLeft+vv.width};
+}
 function _sselScheduleReposition(){
   if(_sselReposScheduled) return;
   _sselReposScheduled=true;
@@ -2780,10 +2806,8 @@ function _sselScheduleReposition(){
     const list=document.getElementById(_sselOpenId+'_list');
     if(!inp || !list || document.activeElement!==inp){ _sselHideAll(); return; }
     const r=inp.getBoundingClientRect();
-    const vv=window.visualViewport;
-    const visTop=vv?(vv.offsetTop||0):0;
-    const visBottom=vv?(visTop+vv.height):(window.innerHeight||0);
-    if(r.bottom<=visTop || r.top>=visBottom){ _sselHideAll(); return; }
+    const vis=_sselVisBounds();
+    if(r.bottom<=vis.top || r.top>=vis.bottom){ _sselHideAll(); return; }
     _sselPositionList(inp, list);
     list.style.display='block';
   };
@@ -2816,15 +2840,16 @@ function _sselPositionList(inp, list){
   if(!inp||!inp.getBoundingClientRect) return;
   const r=inp.getBoundingClientRect();
   if(!r||(!r.width&&!r.height)) return;
-  // position:fixed إحداثياته من الـlayout viewport، والجزء الظاهر فعلًا (فوق الكيبورد) من الـvisualViewport —
-  // الخلط بينهم كان بيحط القائمة ورا الكيبورد/الفوتر عند القلب لفوق. هنا كل حساب بمكانه الصح:
-  // المساحة المتاحة من حدود الجزء الظاهر، والـtop/bottom من حدود الـlayout viewport.
+  // القائمة absolute ملاصقة لخانتها (top/bottom: calc(100% + 2px)) فموضعها لا يعتمد على
+  // إحداثيات viewport أصلًا وبيتحرك مع الخانة عند بانّ الكيبورد/الزوم/التمرير في كل محرك.
+  // اللي بيتحسب هنا بس: الاتجاه (تحت/فوق) وأقصى ارتفاع، من حدود الجزء الظاهر بإحداثيات
+  // rect نفسها (انظر _sselVisBounds) وحدود فوتر/هيدر الشيت بنفس الإحداثيات.
   const vv=window.visualViewport;
-  const layoutH=window.innerHeight||800, layoutW=window.innerWidth||400;
-  let visTop=vv?(vv.offsetTop||0):0;
-  let visBottom=vv?(visTop+vv.height):layoutH;
+  const layoutH=window.innerHeight||800;
+  const vis=_sselVisBounds();
+  let visTop=vis.top, visBottom=vis.bottom;
   const tbH=(document.body.classList.contains('has-inv-taskbar') && !document.body.classList.contains('sheet-kb-open')) ? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--inv-tb'))||0) : 0;
-  if(tbH) visBottom=Math.min(visBottom, layoutH-tbH);
+  if(tbH && vv) visBottom=Math.min(visBottom, vis.top+(layoutH-tbH-(vv.offsetTop||0)));
   // جوه شيت إدخال: القائمة متغطيش فوتر الحفظ تحت ولا هيدر الشيت فوق
   try{
     const sheet=inp.closest && inp.closest('.card.entry-sheet.as-sheet');
@@ -2836,16 +2861,16 @@ function _sselPositionList(inp, list){
     }
   }catch(e){}
   const spaceBelow=visBottom-r.bottom-8, spaceAbove=r.top-visTop-8;
-  const w=Math.min(Math.max(160,r.width), Math.max(120,layoutW-8));
-  list.style.width=w+'px';
-  list.style.left=Math.max(4,Math.min(r.left,layoutW-w-4))+'px';
+  list.style.width='';
+  list.style.left='';
+  list.style.right='';
   if(spaceBelow<160 && spaceAbove>spaceBelow){
     list.style.top='auto';
-    list.style.bottom=Math.max(4,layoutH-r.top+2)+'px';
+    list.style.bottom='calc(100% + 2px)';
     list.style.maxHeight=Math.max(48,Math.min(230,spaceAbove))+'px';
   }else{
     list.style.bottom='auto';
-    list.style.top=(r.bottom+2)+'px';
+    list.style.top='calc(100% + 2px)';
     list.style.maxHeight=Math.max(48,Math.min(230,spaceBelow))+'px';
   }
 }
