@@ -4395,11 +4395,15 @@ function computeInventoryBook(){
     const last=ledger.length?ledger[ledger.length-1]:null;
     const bookQty=last?last.qtyAfter:0;
     const value=last?last.bookAfter:0;
+    // الخدمة مش مخزون: لا قيمة ولا تنبيه — إلا لو عليها قيد مخزون تاريخي بقيمة دفترية
+    // لسه ما اتصفرتش (رصيد افتتاحي/شراء قديم)، فتفضل في الدفتر بقيمتها لحد ما تتصفر
+    // عشان تقرير قيمة المخزون يطابق حساب المخزون في الميزانية من غير لمس أي قيد تاريخي.
+    if(p.isService && Math.abs(value)<=0.004) return null;
     const cost=productAvgCost(p.id,cache,_ledgerIdx);
     let gap=qty-bookQty; if(Math.abs(gap)<1e-6) gap=0;
     total+=value;
     return {p,qty,bookQty,cost,value,gap};
-  });
+  }).filter(Boolean);
   return {rows,total:Math.max(0,total)}; // الميزانية بتعرض رصيد المخزون مدين بس (مش بالسالب)، فنفس القاعدة هنا
 }
 // فحص مطابقة قيود "المخزون" مع المستندات: بيقارن كل قيد (شراء/رصيد أول/تحويل/مرتجع شراء) بقيمته المتوقعة من المستند نفسه،
@@ -8834,8 +8838,8 @@ function renderDayCloseModalContent(){
   document.getElementById('dayCloseModalContent').innerHTML=`
     ${row('صافي مبيعات اليوم',sales)}
     ${row('إجمالي الربح',grossProfit)}
-    ${row('مصاريف اليوم',expensesToday)}
-    ${discountEarned>0.005?row('خصم مكتسب / عمولات',discountEarned):''}
+    ${expensesToday<-0.004?row('(+) استرداد/تسوية مصاريف اليوم',-expensesToday):row('مصاريف اليوم',expensesToday)}
+    ${discountEarned>0.005?row('خصم مكتسب / عمولات',discountEarned):(discountEarned<-0.004?row('(-) تسوية خصم مكتسب / عمولات',-discountEarned):'')}
     <div class="dc-row dc-net" style="color:${netColor}">
       <div class="dc-lbl">صافي ربح اليوم</div>
       <div class="dc-val">${netProfit<0?'-':''}${fmt(Math.abs(netProfit))} ج</div>
@@ -8893,12 +8897,12 @@ function renderHome(){
       ${kpi('blue','🧾','صافي مبيعات اليوم',salesToday,`الشهر (صافي بعد المرتجعات): ${fmt(salesMonth)} ج`,goInvoicesToday)}
       ${kpi('green','💰','تحصيل اليوم',collToday,`الشهر: ${fmt(collMonth)} ج`,goPaymentsToday)}
       ${kpi('orange','📥','مشتريات اليوم',purchToday,`الشهر: ${fmt(purchMonth)} ج`,goPurchasesToday)}
-      ${kpi('teal','📦','قيمة المخزون',stockValue,stockZeroCost?'⚠️ فيه أصناف من غير تكلفة':(stockHasGap?'⚠️ فيه أصناف محتاجة مراجعة':''),goReportsStock)}
+      ${kpi('teal','📦','قيمة المخزون',stockValue,stockZeroCost?'ℹ️ فيه أصناف محتاجة تسجيل تكلفة':(stockHasGap?'ℹ️ فيه أصناف محتاجة مراجعة كمية':''),goReportsStock)}
       ${kpi(clientsDebt>0?'red':'gray','👥','مديونية العملاء',clientsDebt,'',goReportsClients)}
       ${kpi(suppliersDebt>0?'red':'gray','🏭','مستحق للموردين',suppliersDebt,'',goReportsSuppliers)}
     </div>`;
 
-  const lowStock=stock.filter(p=>_stockIdx.qty(p.id)<lowStockThresholdFor(p));
+  const lowStock=stock.filter(p=>!p.isService&&_stockIdx.qty(p.id)<lowStockThresholdFor(p));
   let lowRows=lowStock.map(p=>`<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--bd-d5d8dc,#D5D8DC);"><span>${esc(p.name)}</span><span style="color:var(--tx-c0392b,#C0392B);font-weight:bold">${_stockIdx.qty(p.id)} وحدة</span></div>`).join('');
 
   // منتجات قاربت على انتهاء الصلاحية (بس للأنشطة اللي بتتابع صلاحيات - مود "طبي")، حسب عدد شهور التنبيه المحدد في إعدادات المخزن
@@ -12673,16 +12677,17 @@ function renderStockValueReport(){
   const grandTotal=_inv.total;
   const zeroCostCount=rows.filter(r=>r.qty>0&&r.cost<=0).length;
   const gapWarn=r=>{
-    if(r.qty>0&&r.cost<=0) return '⚠️ من غير سعر تكلفة';
-    if(r.gap>0) return '⚠️ '+fmtQty(r.gap)+' '+esc(r.p.unit||'')+' من غير تكلفة (مش محسوبة في القيمة)';
-    if(r.gap<0) return '⚠️ الدفاتر فيها '+fmtQty(-r.gap)+' '+esc(r.p.unit||'')+' زيادة عن الفعلي (غالبًا فيه بيع/صرف بتاريخ قبل تاريخ الشراء)';
+    if(r.p.isService) return 'ℹ️ خدمة عليها قيد مخزون تاريخي — قيمتها داخلة في الإجمالي لحد ما تتصفّر';
+    if(r.qty>0&&r.cost<=0) return 'ℹ️ محتاج تسجيل سعر تكلفة عشان قيمته تتحسب';
+    if(r.gap>0) return 'ℹ️ كمية '+fmtQty(r.gap)+' '+esc(r.p.unit||'')+' لسه من غير تكلفة — سجّل تكلفتها أو راجع حركتها عشان تدخل القيمة';
+    if(r.gap<0) return 'ℹ️ راجع تاريخ الشراء والبيع: الدفاتر فيها '+fmtQty(-r.gap)+' '+esc(r.p.unit||'')+' زيادة عن الفعلي';
     return '';
   };
   const rowsHtml=rows.map(r=>`
     <div class="list-item">
       <div class="list-item-head">
         <div style="flex:1">
-          <div class="list-item-name">${esc(r.p.name)}${gapWarn(r)?' <span style="color:var(--tx-c0392b,#C0392B);font-size:10.5px">'+gapWarn(r)+'</span>':''}</div>
+          <div class="list-item-name">${esc(r.p.name)}${gapWarn(r)?' <span style="color:var(--tx-b9770e,#B9770E);font-size:10.5px">'+gapWarn(r)+'</span>':''}</div>
           <div class="list-item-sub">الكمية: ${fmtQty(r.qty)} ${r.p.unit} &nbsp;•&nbsp; متوسط التكلفة: ${fmt(r.cost)}</div>
         </div>
         <div class="list-item-bal"><div class="list-item-bal-num" style="color:var(--tx-1a5276,#1A5276);font-size:18px">${fmt(r.value)}</div><div class="list-item-bal-lbl">قيمة</div></div>
@@ -12693,8 +12698,10 @@ function renderStockValueReport(){
   const _bsToday=accountBalance('inventory',today()).debit;
   const _repTo=document.getElementById('rep_to')?.value||'';
   let reconHtml='';
-  if(Math.abs(_bsToday-grandTotal)>=0.5){
+  if(Math.abs(_bsToday-grandTotal)>=0.5 && Math.abs(_bsAll-grandTotal)<0.5){
     reconHtml='ℹ️ فيه مستندات بتاريخ بعد النهارده — الميزانية (كما في النهارده) مش بتحسبها لسه.';
+  }else if(Math.abs(_bsToday-grandTotal)>=0.5){
+    reconHtml='ℹ️ فيه فرق '+fmt(Math.abs(_bsToday-grandTotal))+' ج بين قيمة التقرير وحساب المخزون في الميزانية — راجع قيود المخزون.';
   }else if(_repTo && _repTo<today()){
     reconHtml='ℹ️ الميزانية العمومية معروضة كما في '+esc(_repTo)+' (مش النهارده) — لو عايز الرقمين يتطابقوا خلّي "إلى تاريخ" = النهارده.';
   }
@@ -12702,7 +12709,7 @@ function renderStockValueReport(){
     <div style="background:var(--bg-ebf5fb,#EBF5FB);border:1px solid var(--bd-aed6f1,#AED6F1);border-radius:10px;padding:14px;text-align:center;margin-bottom:12px">
       <div style="font-size:12px;color:var(--tx-1a5276,#1A5276);margin-bottom:2px">إجمالي قيمة المخزون (بسعر التكلفة)</div>
       <div style="font-size:26px;font-weight:bold;color:var(--tx-1a5276,#1A5276)">${fmt(grandTotal)} ج.م</div>
-      ${zeroCostCount>0?`<div style="font-size:11px;color:var(--tx-c0392b,#C0392B);margin-top:4px">⚠️ ${zeroCostCount} صنف من غير سعر تكلفة - قيمتهم مش محسوبة في الإجمالي (صفر)</div>`:''}
+      ${zeroCostCount>0?`<div style="font-size:11px;color:var(--tx-b9770e,#B9770E);margin-top:4px">ℹ️ ${zeroCostCount} صنف محتاج تسجيل سعر تكلفة عشان قيمته تدخل في الإجمالي</div>`:''}
       ${reconHtml?`<div style="font-size:11px;color:var(--tx-717d7e,#717D7E);margin-top:6px;line-height:1.6">${reconHtml}</div>`:''}
     </div>
     <button class="btn-outline" style="width:100%;margin-bottom:10px" onclick="printStockValuePdf()">🖨️ تصدير PDF</button>
@@ -12715,7 +12722,7 @@ async function printStockValuePdf(){
   const rows=_inv.rows.slice().sort((a,b)=>b.value-a.value);
   const grandTotal=_inv.total;
   const tableRows=rows.map(r=>`<tr>
-      <td>${esc(r.p.name)}${(r.qty>0&&r.cost<=0)||r.gap!==0?' ⚠️':''}</td>
+      <td>${esc(r.p.name)}${r.p.isService||(r.qty>0&&r.cost<=0)||r.gap!==0?' ℹ️':''}</td>
       <td>${r.p.unit}</td>
       <td>${fmtQty(r.qty)}</td>
       <td>${fmt(r.cost)}</td>
@@ -12743,13 +12750,13 @@ async function printStockSummaryPdf(){
     return `<tr>
       <td>${esc(p.name)}</td>
       <td>${p.unit}</td>
-      <td style="font-weight:bold;color:${qty<lowStockThresholdFor(p)?'#C0392B':'#1E8449'}">${fmtQty(qty)}</td>
+      <td style="font-weight:bold;color:${!p.isService&&qty<lowStockThresholdFor(p)?'#C0392B':'#1E8449'}">${fmtQty(qty)}</td>
       <td>${p.price?fmt(p.price):'—'}</td>
       ${showExpiry?`<td style="font-size:11px">${batchTxt}</td>`:''}
     </tr>`;
   }).join('');
   const totalItems=stock.length;
-  const lowCount=stock.filter(p=>_stockIdx.qty(p.id)<lowStockThresholdFor(p)).length;
+  const lowCount=stock.filter(p=>!p.isService&&_stockIdx.qty(p.id)<lowStockThresholdFor(p)).length;
   const body=`
     <div class="doc-info">
       <div><strong>تاريخ الجرد:</strong> ${today()}</div>
@@ -12771,7 +12778,7 @@ function renderStockOverview(){
     .filter(p=>stockCategoryFilter==='all'?true:stockCategoryFilter==='raw'?isRawCategory(p):!isRawCategory(p));
   let items=filteredStock.map(p=>{
     const qty=_stockIdx.qty(p.id);
-    const qtyColor=qty<lowStockThresholdFor(p)?'var(--tx-c0392b,#C0392B)':'var(--tx-1e8449,#1E8449)';
+    const qtyColor=p.isService?'var(--tx-1a5276,#1A5276)':(qty<lowStockThresholdFor(p)?'var(--tx-c0392b,#C0392B)':'var(--tx-1e8449,#1E8449)');
     const batches=fieldsCfg().expiry?_stockIdx.batches(p.id):[];
     const batchHtml=batches.length>0
       ?batches.map(([exp,q])=>`<span style="background:var(--bg-ebf5fb,#EBF5FB);border:1px solid var(--bd-aed6f1,#AED6F1);border-radius:4px;padding:2px 6px;font-size:10px;color:var(--tx-1a5276,#1A5276);margin-left:4px">📅 ${exp}: <b>${fmtQty(q)}</b></span>`).join('')
@@ -12785,7 +12792,7 @@ function renderStockOverview(){
           ${(p.subUnits&&p.subUnits.length>0)?`<div style="margin-top:3px;font-size:10.5px;color:var(--tx-8e44ad,#8E44AD)">🧩 ${p.subUnits.map(u=>`${fmtQty(qty*u.qtyPerUnit)} ${esc(u.name)}`).join(' &nbsp;|&nbsp; ')}</div>`:''}
           ${batchHtml?`<div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:3px">${batchHtml}</div>`:''}
         </div>
-        <div class="list-item-bal"><div class="list-item-bal-num" style="color:${qtyColor};font-size:20px">${fmtQty(qty)}</div><div class="list-item-bal-lbl">${p.unit}</div></div>
+        <div class="list-item-bal"><div class="list-item-bal-num" style="color:${qtyColor};font-size:${p.isService?'14':'20'}px">${p.isService?'🩺 خدمة':fmtQty(qty)}</div><div class="list-item-bal-lbl">${p.isService?'':p.unit}</div></div>
       </div>
       <div class="list-item-actions">
         <button class="btn-sm blue" onclick="stockDetailId='${p.id}';renderStock()">📋 الحركات</button>
@@ -12935,7 +12942,7 @@ function renderStockOverview(){
           <div class="form-group"><div class="lbl">📅 تاريخ الصلاحية</div><input type="month" required id="mov_expiry" placeholder="اختر تاريخ الصلاحية"></div>
         </div>`:''}
         ${currentMovType==='out'?`<div class="form-row">
-          <div class="form-group"><div class="lbl">سبب الصرف</div><select id="mov_reason"><option value="">تسوية جرد / تعديل رصيد</option><option value="damage">تالف / منتهي الصلاحية / هالك (يُخصم من الأرباح)</option></select></div>
+          <div class="form-group"><div class="lbl">سبب الصرف</div><select id="mov_reason"><option value="">تسوية جرد / تعديل رصيد (لا يؤثر على الربح)</option><option value="damage">تالف / منتهي الصلاحية / هالك (يُخصم من الأرباح)</option></select></div>
         </div>`:''}
         <div class="form-row">
           <div class="form-group"><div class="lbl">ملاحظة</div><input type="text" id="mov_note" placeholder="ملاحظة اختيارية"></div>
@@ -14377,11 +14384,14 @@ function renderExpenses(){
     const k=String(e.label||'غير مصنّف').trim()||'غير مصنّف';
     catTotals[k]=(catTotals[k]||0)+Number(e.amount);
   });
-  const catRows=Object.entries(catTotals).sort((a,b)=>b[1]-a[1]).map(([label,amt])=>`
+  const _catGross=Object.values(catTotals).reduce((s,v)=>s+Math.abs(v),0);
+  const _expPos=filtered.reduce((s,e)=>s+Math.max(0,Number(e.amount)||0),0);
+  const _expRefund=filtered.reduce((s,e)=>s+Math.max(0,-(Number(e.amount)||0)),0);
+  const catRows=Object.entries(catTotals).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).map(([label,amt])=>`
     <div class="list-item" style="padding:9px 12px">
       <div class="list-item-head" style="align-items:center">
-        <div class="list-item-name">${esc(label)}</div>
-        <div class="list-item-bal"><div class="list-item-bal-num" style="color:var(--tx-1a5276,#1A5276);font-size:14px">${fmt(amt)} ج</div>${total?`<div style="color:var(--tx-aab7b8,#AAB7B8);font-size:10.5px">${((amt/total)*100).toFixed(1)}%</div>`:''}</div>
+        <div class="list-item-name">${esc(amt<-0.004&&!/استرداد|تسوية/.test(label)?'استرداد/تسوية '+label:label)}</div>
+        <div class="list-item-bal"><div class="list-item-bal-num" style="color:${amt<-0.004?'var(--tx-1e8449,#1E8449)':'var(--tx-1a5276,#1A5276)'};font-size:14px">${amt<-0.004?'+':''}${fmt(Math.abs(amt))} ج</div>${_catGross?`<div style="color:var(--tx-aab7b8,#AAB7B8);font-size:10.5px">${((Math.abs(amt)/_catGross)*100).toFixed(1)}%</div>`:''}</div>
       </div>
     </div>`).join('');
 
@@ -14395,7 +14405,7 @@ function renderExpenses(){
     <div class="list-item">
       <div class="list-item-head">
         <div><div class="list-item-name">${esc(e.label)}</div><div class="list-item-sub">📅 ${e.date}${e.costType||e.costNature?` · ${[costTypeLabel[e.costType],costNatureLabel[e.costNature]].filter(Boolean).join(' · ')}`:''}${e.paidFrom==='bank'?` · ${e.method==='instapay'?'📲 إنستا باي — ':'🏦 '}${esc(bankAccountLabel(e.bankAccountId))}`:''}${e.paidFrom==='wallet'?' · 📱 فودافون كاش':''}</div></div>
-        <div class="list-item-bal"><div class="list-item-bal-num" style="color:var(--tx-c0392b,#C0392B)">${fmt(e.amount)} ج</div></div>
+        <div class="list-item-bal"><div class="list-item-bal-num" style="color:${Number(e.amount)<-0.004?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'}">${Number(e.amount)<-0.004?'+':''}${fmt(Math.abs(Number(e.amount)||0))} ج</div>${Number(e.amount)<-0.004?'<div style="font-size:10.5px;color:var(--tx-1e8449,#1E8449)">استرداد/تسوية</div>':''}</div>
       </div>
       <div class="list-item-actions">
         ${(roleCanModify(e)&&!e.walletTxId&&!e.productionId)?`<button class="btn-sm orange" onclick="editExpense('${e.id}')">✏️ تعديل</button>`:''}
@@ -14497,10 +14507,10 @@ function renderExpenses(){
         </div>`:''}
       </div>
 
-      <div class="card" style="border-right:4px solid #C0392B;margin-bottom:14px">
-        <div style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-bottom:4px">إجمالي المصاريف — ${periodLabelMap[expenseQuickFilter]||''}</div>
-        <div style="font-size:28px;font-weight:bold;color:var(--tx-c0392b,#C0392B)">${fmt(total)} ج</div>
-        <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:2px">${filtered.length} بند مصروف</div>
+      <div class="card" style="border-right:4px solid ${total<-0.004?'#1E8449':'#C0392B'};margin-bottom:14px">
+        <div style="font-size:12px;color:var(--tx-717d7e,#717D7E);margin-bottom:4px">${total<-0.004?'صافي استرداد/تسوية مصاريف':'إجمالي المصاريف'} — ${periodLabelMap[expenseQuickFilter]||''}</div>
+        <div style="font-size:28px;font-weight:bold;color:${total<-0.004?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'}">${total<-0.004?'+':''}${fmt(Math.abs(total))} ج</div>
+        <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:2px">${filtered.length} بند مصروف${_expRefund>0.004?` · مصاريف ${fmt(_expPos)} ج واسترداد/تسوية ${fmt(_expRefund)} ج`:''}</div>
       </div>
 
       ${filtered.length>0?`
@@ -14647,7 +14657,7 @@ function deleteExpense(id){
   if(_exp&&_exp.walletTxId){ showToast('دي عمولة تحويل فودافون كاش — احذف التحويل نفسه من شاشة فودافون كاش وهي هتتشال معاه'); return; }
   if(_exp&&_exp.productionId){ showToast('المصروف ده مرتبط بعملية تصنيع — احذف عملية التصنيع بدلًا منه'); return; }
   showConfirm('متأكد من حذف المصروف ده؟', function(){
-    logActivity('delete','مصروف',_exp?_exp.label:'',fmt(_exp?.amount||0)+' ج');
+    logActivity('delete',Number(_exp?.amount)<-0.004?'استرداد/تسوية مصروف':'مصروف',_exp?_exp.label:'',fmt(Math.abs(Number(_exp?.amount)||0))+' ج');
     recordDeletion('expenses',id);
     expenses=expenses.filter(e=>e.id!==id);
     removeJournalBySource('expense', id);
@@ -14693,7 +14703,9 @@ function treasuryData(day){
     const s=suppliers.find(s=>s.id===p.supplierId);
     return {date:p.date,label:s?.name||'مورد',note:(p.note||'سداد مورد')+(p.discount?` (خصم ${fmt(p.discount)})`:''),amount:(Number(p.amount)||0)-(Number(p.discount)||0)};
   });
-  const outExp=expenses.filter(e=>e.date===day&&e.paidFrom!=='bank'&&e.paidFrom!=='wallet').map(e=>({date:e.date,label:e.label,note:'مصروف',amount:e.amount}));
+  const _expDay=expenses.filter(e=>e.date===day&&e.paidFrom!=='bank'&&e.paidFrom!=='wallet');
+  incoming.push(..._expDay.filter(e=>Number(e.amount)<-0.004).map(e=>({date:e.date,label:e.label,note:'استرداد/تسوية مصروف',amount:Math.abs(Number(e.amount)||0)})));
+  const outExp=_expDay.filter(e=>!(Number(e.amount)<-0.004)).map(e=>({date:e.date,label:e.label,note:'مصروف',amount:Number(e.amount)||0}));
   const outChecks=checksPayable.filter(c=>c.status==='done'&&c.settledDate===day&&c.destination!=='bank').map(c=>({date:c.settledDate,label:checkHolderDisplay(c),note:`صرف شيك #${c.number}`,amount:Number(c.amount)||0}));
   const outRetRefunds=returns.filter(r=>r.cashRefund&&viaIsCashBox(r)&&r.date===day).map(r=>{
     const c=clients.find(c=>c.id===r.clientId);
@@ -14921,7 +14933,7 @@ function walletMovements(){
   });
   expenses.forEach(e=>{
     if(e.paidFrom!=='wallet') return;
-    mv.push({date:e.date||'',type:'out',label:e.label,note:e.walletTxId?'عمولة تحويل':'مصروف',amount:Number(e.amount)||0});
+    const _amt=Number(e.amount)||0; mv.push({date:e.date||'',type:_amt<-0.004?'in':'out',label:e.label,note:_amt<-0.004?'استرداد/تسوية مصروف':(e.walletTxId?'عمولة تحويل':'مصروف'),amount:Math.abs(_amt)});
   });
   bankTransactions.forEach(t=>{
     if(t.source!=='wallet') return;
@@ -15645,8 +15657,8 @@ function openPriceListSendModal(){
   const hideZeroCb=modal.querySelector('#plSendHideZero');
   const rowStyle=(on)=>'display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--bd-f2f3f4,#F2F3F4);cursor:pointer;'+(on?'':'opacity:.5;');
   function updateCount(){
-    const noPrice=items.filter(it=>sel.has(it.p.id)&&!(Number(it.p.price)>0)).length;
-    cnt.textContent=`هيتبعت ${sel.size} من ${items.length} صنف`+(noPrice>0?` — منهم ${noPrice} بدون سعر ⚠️`:'');
+    const noPrice=items.filter(it=>sel.has(it.p.id)&&!it.p.isService&&!(Number(it.p.price)>0)).length;
+    cnt.textContent=`هيتبعت ${sel.size} من ${items.length} صنف`+(noPrice>0?` — منهم ${noPrice} بدون سعر بيع ℹ️`:'');
     goBtn.disabled=sel.size===0;
     goBtn.style.opacity=sel.size===0?'.5':'1';
     // علامة "إخفاء الصفر" بتعكس الحالة الفعلية: متعلمة لو مفيش ولا صنف رصيده صفر داخل القائمة
@@ -15660,7 +15672,7 @@ function openPriceListSendModal(){
     }else{
       list.innerHTML=shown.map(it=>{
         const p=it.p, on=sel.has(p.id), empty=!hasBal(it);
-        const priceTxt=Number(p.price)>0?`${fmt(p.price)} ج`:'<span style="color:var(--tx-b9770e,#B9770E)">⚠️ بدون سعر</span>';
+        const priceTxt=Number(p.price)>0?`${fmt(p.price)} ج`:(p.isService?'<span style="color:var(--tx-717d7e,#717D7E)">سعر عند التنفيذ</span>':'<span style="color:var(--tx-b9770e,#B9770E)">ℹ️ بدون سعر بيع — سجّل سعره</span>');
         return `<label data-id="${esc(p.id)}" style="${rowStyle(on)}">
           <input type="checkbox" ${on?'checked':''} style="width:20px;height:20px;flex-shrink:0">
           <div style="flex:1;min-width:0">
@@ -15971,7 +15983,7 @@ function bankAccountTransactions(id){
   const inTx=checksReceivable.filter(c=>c.status==='done'&&c.destination==='bank'&&c.bankAccountId===id).map(c=>({date:c.settledDate||'',type:'in',label:checkHolderDisplay(c),note:`تحصيل شيك #${c.number}`,amount:Number(c.amount)||0}));
   const outTx=checksPayable.filter(c=>c.status==='done'&&c.destination==='bank'&&c.bankAccountId===id).map(c=>({date:c.settledDate||'',type:'out',label:checkHolderDisplay(c),note:`صرف شيك #${c.number}`,amount:Number(c.amount)||0}));
   const movTx=bankTransactions.filter(t=>t.bankAccountId===id).map(t=>({date:t.date||'',type:t.kind==='deposit'?'in':'out',label:t.source==='wallet'?(t.kind==='deposit'?'إيداع من فودافون كاش':'سحب إلى فودافون كاش'):(t.kind==='deposit'?'إيداع نقدي من الخزنة':'سحب إلى الخزنة'),note:t.note||(t.kind==='deposit'?'إيداع':'سحب'),amount:t.amount,txId:t.id}));
-  const expTx=expenses.filter(e=>e.paidFrom==='bank'&&e.bankAccountId===id).map(e=>({date:e.date||'',type:'out',label:e.label,note:e.method==='instapay'?'مصروف مدفوع عبر إنستا باي':'مصروف مدفوع من البنك',amount:e.amount}));
+  const expTx=expenses.filter(e=>e.paidFrom==='bank'&&e.bankAccountId===id).map(e=>{const _amt=Number(e.amount)||0;return {date:e.date||'',type:_amt<-0.004?'in':'out',label:e.label,note:_amt<-0.004?'استرداد/تسوية مصروف':(e.method==='instapay'?'مصروف مدفوع عبر إنستا باي':'مصروف مدفوع من البنك'),amount:Math.abs(_amt)};});
   const ipInTx=payments.filter(p=>viaIsInstapay(p)&&p.bankAccountId===id).map(p=>({date:p.date||'',type:'in',label:clients.find(c=>c.id===p.clientId)?.name||'عميل',note:'تحصيل عبر إنستا باي'+(p.ref?' #'+p.ref:''),amount:viaCashPart(p)}));
   const ipOutTx=supplierPayments.filter(p=>viaIsInstapay(p)&&p.bankAccountId===id).map(p=>({date:p.date||'',type:'out',label:suppliers.find(x=>x.id===p.supplierId)?.name||'مورد',note:'سداد عبر إنستا باي'+(p.ref?' #'+p.ref:''),amount:viaCashPart(p)}));
   const ipRetOutTx=returns.filter(r=>r.cashRefund&&viaIsInstapay(r)&&r.bankAccountId===id).map(r=>({date:r.date||'',type:'out',label:clients.find(c=>c.id===r.clientId)?.name||'عميل',note:`رد نقدي مردود #${docNo(r)} عبر إنستا باي`+(r.ref?' #'+r.ref:''),amount:Number(r.total)||0}));
@@ -16581,17 +16593,19 @@ function renderCashFlowHtml(fromVal,toVal){
     <div>${label}</div><div style="${opts.color?`color:${opts.color}`:''}">${fmt(val)} ج</div>
   </div>`;
 
+  const inRow=(label,val)=>val<-0.004?row('(-) تسوية '+label,-val):row(label,val);
+  const outRow=(label,val)=>val<-0.004?row('(+) استرداد/تسوية '+label,-val):row('(-) '+label,val);
   return `
     <div style="font-weight:bold;color:var(--tx-1a5276,#1A5276);margin-bottom:4px">الأنشطة التشغيلية</div>
-    ${row('متحصلات من العملاء', inClients)}
-    ${inChecks?row('متحصلات شيكات مُحصّلة', inChecks):''}
-    ${inPurRetRefunds?row('متحصلات نقدية من الموردين (مردودات)', inPurRetRefunds):''}
-    ${Math.abs(inMob)>0.005?row('عمولات/خصومات نقدية (محل الموبيلات)', inMob):''}
-    ${Math.abs(otherFlow)>0.005?row('تدفقات نقدية أخرى', otherFlow):''}
-    ${row('(-) مدفوعات للموردين', outSuppliers)}
-    ${outChecks?row('(-) شيكات مصروفة', outChecks):''}
-    ${row('(-) مصاريف مدفوعة نقدًا', outExpenses)}
-    ${outRetRefunds?row('(-) مردودات نقدية للعملاء', outRetRefunds):''}
+    ${inRow('متحصلات من العملاء', inClients)}
+    ${inChecks?inRow('متحصلات شيكات مُحصّلة', inChecks):''}
+    ${inPurRetRefunds?inRow('متحصلات نقدية من الموردين (مردودات)', inPurRetRefunds):''}
+    ${Math.abs(inMob)>0.005?inRow('عمولات/خصومات نقدية (محل الموبيلات)', inMob):''}
+    ${Math.abs(otherFlow)>0.005?inRow('تدفقات نقدية أخرى', otherFlow):''}
+    ${outRow('مدفوعات للموردين', outSuppliers)}
+    ${outChecks?outRow('شيكات مصروفة', outChecks):''}
+    ${outRow('مصاريف مدفوعة نقدًا', outExpenses)}
+    ${outRetRefunds?outRow('مردودات نقدية للعملاء', outRetRefunds):''}
     ${row('= صافي التدفق من الأنشطة التشغيلية', netOperating, {bold:true, color:netOperating>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
     ${openingAdjust?row('أرصدة افتتاحية مسجّلة خلال الفترة', openingAdjust):''}
     ${row('صافي التدفق النقدي للفترة', netFlow, {bold:true, color:netFlow>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
@@ -16604,6 +16618,14 @@ function renderCashFlowHtml(fromVal,toVal){
     </div>`;
 }
 
+// هامش مفهوم: إيراد صفر/ضئيل أو نسبة عبثية فوق 100% (تالف من غير بيع مقابل) تتعرض «—»
+// بدل -1745% المخيفة، من غير ما الربح نفسه يتغير أو يتخفى.
+function _calmMarginPct(profit,revenue){
+  if(!(revenue>0.005)) return null;
+  const m=profit/revenue*100;
+  return Math.abs(m)>100?null:m;
+}
+function _calmMarginTxt(profit,revenue){ const m=_calmMarginPct(profit,revenue); return m===null?'—':m.toFixed(1)+'%'; }
 // تقرير ربحية الأصناف: لكل صنف اتباع في الفترة المختارة — الكمية المباعة (بالوحدة الأساسية)، إجمالي المبيعات، التكلفة (بمتوسط التكلفة المرجح لكل صنف)، والربح.
 // المبيعات بتتحسب بعد خصم أي خصم على السطر + الخصم الإجمالي على الفاتورة (بنفس نسبته)، والتكلفة بتشمل تكلفة أي وحدات بونص اتديت مجانًا مع البيع (عشان الربح يعكس الحقيقة).
 // المرتجعات في نفس الفترة بتتخصم تلقائيًا من نفس الصنف. صنف اتباع بكميات موجبة وبعدين اترجع بالكامل في نفس الفترة مش هيظهر في القائمة.
@@ -16657,7 +16679,8 @@ function renderItemProfitabilityHtml(fromVal,toVal){
     shares.forEach(x=>{ const e=ensure(x.pid); e.cost+=x.amt; e.pretAdj=(e.pretAdj||0)+x.amt; });
   });
   byAdjust.forEach(a=>{
-    if(!a.pid || !inRange(a.date)) return;
+    // التسوية غير التالفة (صادر/وارد) بتقفل على حقوق الملكية فلا تتحمّل على تكلفة/ربح الصنف؛ التالف/الهالك وحده على الأرباح
+    if(!a.pid || !inRange(a.date) || !(a.dir==='out' && a.reason==='damage')) return;
     const e=ensure(a.pid); if(a.name && e.name==='صنف محذوف') e.name=a.name;
     const amt=(a.dir==='out'?1:-1)*(Number(a.amount)||0);
     e.cost+=amt; e.adjCost=(e.adjCost||0)+amt;
@@ -16665,7 +16688,7 @@ function renderItemProfitabilityHtml(fromVal,toVal){
   });
   let rows=Object.values(map).filter(r=>Math.abs(r.qty)>0.001||Math.abs(r.revenue)>0.001||r.bonusOnly||Math.abs(r.pretAdj||0)>0.005||Math.abs(r.cost)>0.005||Math.abs(r.adjCost||0)>0.005);
   if(rows.length===0) return '<div class="empty">لسه مفيش أصناف اتباعت في الفترة دي</div>';
-  rows.forEach(r=>{ r.profit=r.revenue-r.cost; r.margin=r.revenue>0.005?(r.profit/r.revenue*100):null; });
+  rows.forEach(r=>{ r.profit=r.revenue-r.cost; r.margin=_calmMarginPct(r.profit,r.revenue); });
   rows.sort((a,b)=> itemProfitSort==='qty' ? (b.qty-a.qty) : (b.profit-a.profit));
   const totalRevenue=rows.reduce((s,r)=>s+r.revenue,0);
   let totalCost=rows.reduce((s,r)=>s+r.cost,0);
@@ -16701,7 +16724,7 @@ function renderItemProfitabilityHtml(fromVal,toVal){
         <td style="text-align:center">${fmt(totalRevenue)}</td>
         <td style="text-align:center">${fmt(totalCost)}</td>
         <td style="text-align:center;color:${totalProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'}">${fmt(totalProfit)}</td>
-        <td style="text-align:center;color:${totalProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'}">${totalRevenue>0.005?(totalProfit/totalRevenue*100).toFixed(1)+'%':'—'}</td>
+        <td style="text-align:center;color:${totalProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'}">${_calmMarginTxt(totalProfit,totalRevenue)}</td>
       </tr></tfoot>
     </table></div>
     <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:6px">💡 التكلفة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف (شامل تكلفة أي وحدات بونص اتديت مجانًا مع البيع)، والكمية بالوحدة الأساسية للصنف حتى لو جزء من البيع كان بالتجزئة. المرتجعات في نفس الفترة بتتخصم تلقائيًا من نفس الصنف. ولو رجّعت صنف لمورد بسعر مختلف عن متوسط تكلفته، فرق التكلفة بيتحمّل على الصنف نفسه هنا عشان إجمالي التكلفة يطابق قائمة الدخل بالظبط.</div>`;
@@ -16808,7 +16831,7 @@ function renderClientProfitabilityHtml(fromVal,toVal){
     </div>`;
   if(clientProfitFilterIds.length) rows=rows.filter(r=>clientProfitFilterIds.includes(r.id));
   if(rows.length===0) return filterHtml+'<div class="empty">لسه مفيش مبيعات لعملاء في الفترة دي</div>';
-  rows.forEach(r=>{ r.profit=r.revenue-r.cost; r.margin=r.revenue>0.005?(r.profit/r.revenue*100):null; });
+  rows.forEach(r=>{ r.profit=r.revenue-r.cost; r.margin=_calmMarginPct(r.profit,r.revenue); });
   rows.sort((a,b)=> clientProfitSort==='revenue' ? (b.revenue-a.revenue) : (b.profit-a.profit));
   const totalRevenue=rows.reduce((s,r)=>s+r.revenue,0);
   const totalCost=rows.reduce((s,r)=>s+r.cost,0);
@@ -16816,12 +16839,12 @@ function renderClientProfitabilityHtml(fromVal,toVal){
   const totalProfit=totalRevenue-totalCost;
   const totalInv=rows.reduce((s,r)=>s+r.invCount,0);
   // مطابقة مع ربحية الأصناف/قائمة الدخل (من غير فلتر عملاء بس): ربح العملاء بيخصم الخصم المسموح
-  // ومبيشيلش التالف/تسويات المخزون غير المنسوبة لعميل، فإجماليه بيختلف عن مجمل الربح بمقدار البندين دول
+  // ومبيشيلش التالف/الهالك غير المنسوب لعميل، فإجماليه بيختلف عن مجمل الربح بمقدار البندين دول
   let _reconHtml='';
   if(!clientProfitFilterIds.length){
     const _pmv=(a,rev)=>{const m=accountPeriodMovement(a,fromVal,toVal); return rev?(m.totalCredit-m.totalDebit):(m.totalDebit-m.totalCredit);};
     const _gross=_pmv('sales',true)-_pmv('cogs');
-    const _nonClientCost=_pmv('cogs')-totalCost; // تالف/تسويات مخزون/تسوية مردود مشتريات/فروق قيود
+    const _nonClientCost=_pmv('cogs')-totalCost; // تالف/هالك/تسوية مردود مشتريات/فروق قيود (التسوية غير التالفة على حقوق الملكية فلا تدخل هنا)
     const _discJ=_pmv('discountAllowed');
     const _residual=_gross-(totalProfit+_discJ-_nonClientCost);
     const _net=_gross-_pmv('directcost')-_pmv('opex')-_discJ+_pmv('discountEarned',true);
@@ -16830,7 +16853,7 @@ function renderClientProfitabilityHtml(fromVal,toVal){
       _reconHtml=`<div style="margin-top:10px;padding:10px;border:1px dashed var(--bd-d5d8dc,#D5D8DC);border-radius:8px;font-size:12px">
         <div style="font-weight:bold;margin-bottom:4px">🧮 مطابقة إجمالي ربحية العملاء مع مجمل ربح قائمة الدخل (نفس إجمالي ربحية الأصناف)</div>
         ${_line('إجمالي ربحية العملاء فوق',totalProfit)}
-        ${Math.abs(_nonClientCost)>0.005?_line('(-) تكلفة غير منسوبة لعميل (تالف/تسويات مخزون وفروق تكلفة في القيود)',_nonClientCost):''}
+        ${Math.abs(_nonClientCost)>0.005?_line('(-) تكلفة غير منسوبة لعميل (تالف/هالك وفروق تكلفة في القيود)',_nonClientCost):''}
         ${Math.abs(_discJ)>0.005?_line('(+) خصم مسموح به (اتخصم هنا من العميل، وفي قائمة الدخل سطر لوحده تحت المجمل)',_discJ):''}
         ${Math.abs(_residual)>0.005?_line('فروق أخرى (مبيعات/مرتجعات بلا عميل أو فروق قيود)',_residual):''}
         ${_line('= مجمل الربح (قائمة الدخل = ربحية الأصناف)',_gross,true)}
@@ -16861,11 +16884,11 @@ function renderClientProfitabilityHtml(fromVal,toVal){
         <td style="text-align:center">${fmt(totalRevenue)}</td>
         <td style="text-align:center">${fmt(totalCost)}</td>
         <td style="text-align:center;color:${totalProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'}">${fmt(totalProfit)}</td>
-        <td style="text-align:center;color:${totalProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'}">${totalRevenue>0.005?(totalProfit/totalRevenue*100).toFixed(1)+'%':'—'}</td>
+        <td style="text-align:center;color:${totalProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'}">${_calmMarginTxt(totalProfit,totalRevenue)}</td>
       </tr></tfoot>
     </table></div>
     ${_reconHtml}
-    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:6px">💡 التكلفة بمتوسط الشراء المرجح زي ربحية الأصناف، لكن التقرير ده بيخصم الخصم المسموح به من عميله ومبيحمّلش التالف/تسويات المخزون على عميل — عشان كده إجماليه بيختلف عن مجمل ربح قائمة الدخل وربحية الأصناف، والمطابقة فوق بتوضّح الفرق بند بند. تفاصيل ربح كل صنف لوحده تلاقيها في كارت ربحية الأصناف فوق. المرتجعات${totalDiscAllowed>0.005?' والخصومات المسموح بها ('+fmt(totalDiscAllowed)+' ج)':''} في نفس الفترة بتتخصم تلقائيًا من عميلها.</div>`;
+    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:6px">💡 التكلفة بمتوسط الشراء المرجح زي ربحية الأصناف، لكن التقرير ده بيخصم الخصم المسموح به من عميله ومبيحمّلش التالف/الهالك على عميل — عشان كده إجماليه بيختلف عن مجمل ربح قائمة الدخل وربحية الأصناف، والمطابقة فوق بتوضّح الفرق بند بند. تفاصيل ربح كل صنف لوحده تلاقيها في كارت ربحية الأصناف فوق. المرتجعات${totalDiscAllowed>0.005?' والخصومات المسموح بها ('+fmt(totalDiscAllowed)+' ج)':''} في نفس الفترة بتتخصم تلقائيًا من عميلها.</div>`;
 }
 
 function renderGeneralLedgerHtml(fromVal,toVal){
@@ -16940,6 +16963,10 @@ function renderTrialBalanceHtml(toVal){
     ${_invTrueUpNoteHtml(toVal)}`;
 }
 
+// بند مصروف صافيّه سالب (استرداد/تسوية أكبر من المصروف) يتعرض موجبًا باسمه الحقيقي
+// بدل «(-) مصاريف -150» المحيرة، وبنفس الأثر على صافي الربح بالظبط.
+function _expenseDisplay(label,val){ return val<-0.004?{label:'(+) استرداد/تسوية '+label,val:-val}:{label:'(-) '+label,val}; }
+function _incomeDisplay(label,val){ return val<-0.004?{label:'(-) تسوية '+label,val:-val}:{label:'(+) '+label,val}; }
 function renderIncomeStatementHtml(fromVal,toVal){
   if(chartOfAccounts.length===0) return '<div class="empty">لسه مفيش بيانات محاسبية مسجّلة</div>';
   // صافي موقّع (مش جهة واحدة بس): لو مرتجعات الفترة أكبر من مبيعاتها، الإيراد بيظهر سالب زي ما هو حقيقي بدل ما يتصفّر ويضخّم الربح
@@ -16958,13 +16985,13 @@ function renderIncomeStatementHtml(fromVal,toVal){
   return `
     <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-bottom:4px">💡 عن الفترة من ${fromVal} إلى ${toVal}</div>
     ${row('إيرادات المبيعات', sales)}
-    ${row('(-) تكلفة البضاعة المباعة', cogs)}
+    ${(()=>{const d=_expenseDisplay('تكلفة البضاعة المباعة',cogs);return row(d.label,d.val);})()}
     ${row('= مجمل الربح', grossProfit, {bold:true, border:true, color:grossProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
-    ${Math.abs(directCost)>0.004?row('(-) تكلفة مباشرة أخرى (مصاريف مصنّفة)', directCost):''}
-    ${row('(-) مصاريف تشغيلية', opex)}
-    ${Math.abs(discountAllowed)>0.004?row('(-) خصم مسموح به (عملاء)', discountAllowed):''}
-    ${Math.abs(discountEarned-mobProfitMovement(fromVal,toVal))>0.004?row('(+) خصم مكتسب (موردين)', discountEarned-mobProfitMovement(fromVal,toVal)):''}
-    ${Math.abs(mobProfitMovement(fromVal,toVal))>0.004?row('(+) عمولات وخصومات (محل الموبيلات)', mobProfitMovement(fromVal,toVal)):''}
+    ${Math.abs(directCost)>0.004?(()=>{const d=_expenseDisplay('تكلفة مباشرة أخرى (مصاريف مصنّفة)',directCost);return row(d.label,d.val);})():''}
+    ${(()=>{const d=_expenseDisplay('مصاريف تشغيلية',opex);return row(d.label,d.val);})()}
+    ${Math.abs(discountAllowed)>0.004?(()=>{const d=_expenseDisplay('خصم مسموح به (عملاء)',discountAllowed);return row(d.label,d.val);})():''}
+    ${Math.abs(discountEarned-mobProfitMovement(fromVal,toVal))>0.004?(()=>{const d=_incomeDisplay('خصم مكتسب (موردين)',discountEarned-mobProfitMovement(fromVal,toVal));return row(d.label,d.val);})():''}
+    ${Math.abs(mobProfitMovement(fromVal,toVal))>0.004?(()=>{const d=_incomeDisplay('عمولات وخصومات (محل الموبيلات)',mobProfitMovement(fromVal,toVal));return row(d.label,d.val);})():''}
     ${row('= صافي الربح', netProfit, {bold:true, border:true, color:netProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
     <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 إيرادات المبيعات المعروضة صافي بعد خصم مرتجعات الفترة. تكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف. لو صنف اتباع من غير ما يكون له سعر شراء مسجّل (رصيد افتتاحي أو فاتورة شراء)، تكلفته بتحسب صفر مؤقتًا لحد ما تتسجّل تكلفته — وقتها الأرقام بتتظبط تلقائيًا من غير أي تعديل يدوي.</div>`;
 }
@@ -16995,11 +17022,11 @@ function renderNetProfitReportHtml(fromVal,toVal){
   return `
     <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-bottom:4px">💡 عن الفترة من ${fromVal} إلى ${toVal}</div>
     ${row('صافي المبيعات', netSales)}
-    ${row('(-) تكلفة البضاعة المباعة', cogs)}
+    ${(()=>{const d=_expenseDisplay('تكلفة البضاعة المباعة',cogs);return row(d.label,d.val);})()}
     ${row('= مجمل الربح', grossProfit, {bold:true, border:true, color:grossProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
-    ${row('(-) إجمالي المصروفات', totalExpenses)}
-    ${Math.abs(discountEarned-mobProfitMovement(fromVal,toVal))>0.004?row('(+) خصم مكتسب (موردين)', discountEarned-mobProfitMovement(fromVal,toVal)):''}
-    ${Math.abs(mobProfitMovement(fromVal,toVal))>0.004?row('(+) عمولات وخصومات (محل الموبيلات)', mobProfitMovement(fromVal,toVal)):''}
+    ${(()=>{const d=_expenseDisplay('مصاريف',totalExpenses);return row(totalExpenses<-0.004?d.label:'(-) إجمالي المصروفات',d.val);})()}
+    ${Math.abs(discountEarned-mobProfitMovement(fromVal,toVal))>0.004?(()=>{const d=_incomeDisplay('خصم مكتسب (موردين)',discountEarned-mobProfitMovement(fromVal,toVal));return row(d.label,d.val);})():''}
+    ${Math.abs(mobProfitMovement(fromVal,toVal))>0.004?(()=>{const d=_incomeDisplay('عمولات وخصومات (محل الموبيلات)',mobProfitMovement(fromVal,toVal));return row(d.label,d.val);})():''}
     ${row('= صافي الربح', netProfit, {bold:true, border:true, color:netProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
     <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 إجمالي المصروفات بيشمل المصاريف التشغيلية والتكلفة المباشرة والخصم المسموح به للعملاء. إيرادات المبيعات المعروضة صافي بعد خصم مرتجعات الفترة، وتكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف.</div>`;
 }
@@ -21461,7 +21488,7 @@ function AS_sgnAcc(id,rev,up){
 }
 function AS_itemProfitMap(from,to){
   var cogs=buildCogsMaps(), m={};
-  function ensure(pid){ if(!m[pid]) m[pid]={sales:0,cost:0,qty:0}; return m[pid]; }
+  function ensure(pid){ if(!m[pid]) m[pid]={sales:0,cost:0,qty:0,damage:0}; return m[pid]; }
   AS_in(AS_vis(invoices),from,to).forEach(function(i){
     var ov=1-(Number(i.overallDiscount)||0)/100;
     (i.lines||[]).forEach(function(l){
@@ -21471,6 +21498,27 @@ function AS_itemProfitMap(from,to){
       e.cost+=(cogs.byLine.get(l)||0);
       e.qty+=AS_lineQtyMain(l);
     });
+  });
+  // زي تقرير ربحية الأصناف بالظبط: تسوية تكلفة مردود المشتريات والتالف/الهالك
+  // بيتحمّلوا على الصنف، والتسوية غير التالفة (حقوق ملكية) برّه الربح.
+  AS_in(purchaseReturns||[],from,to).forEach(function(ret){
+    var docTotal=(Number(ret.total)||0)-_docVat(ret), avgTotal=cogs.byPurReturn.get(ret.id)||0;
+    var diff=avgTotal-docTotal;
+    if(Math.abs(diff)<0.01) return;
+    var plines=(ret.lines||[]).filter(function(l){return l.productId;});
+    if(!plines.length) return;
+    var shares=plines.map(function(l){return {pid:l.productId,amt:(cogs.byLine.get(l)||0)-((Number(l.qty)||0)*(Number(l.price)||0))};});
+    var sum=shares.reduce(function(s,x){return s+x.amt;},0);
+    if(Math.abs(sum-diff)>0.005){
+      var big=0; shares.forEach(function(x,i){ if(Math.abs(x.amt)>Math.abs(shares[big].amt)) big=i; });
+      shares[big].amt+=diff-sum;
+    }
+    shares.forEach(function(x){ ensure(x.pid).cost+=x.amt; });
+  });
+  cogs.byAdjust.forEach(function(a){
+    if(!a.pid || (from && (!a.date || a.date<from)) || (to && (!a.date || a.date>to)) || !(a.dir==='out' && a.reason==='damage')) return;
+    var e=ensure(a.pid), amt=Number(a.amount)||0;
+    e.cost+=amt; e.damage+=amt;
   });
   AS_in(AS_vis(returns),from,to).forEach(function(r){
     var rLines=r.lines||[];
@@ -21964,13 +22012,13 @@ AS_R.R_stock_idle=function(c){
   var idx=buildStockIndexes(), last={};
   (movements||[]).forEach(function(m){ if(m.type==='out'){ if(!last[m.productId]||m.date>last[m.productId]) last[m.productId]=m.date; } });
   var t=(typeof businessDate==='function')?businessDate():AS_dstr(new Date());
-  var rows=(stock||[]).map(function(p){ return {n:p.name,q:idx.qty(p.id),d:last[p.id]||''}; }).filter(function(r){ return r.q>0 && (!r.d || AS_dayDiff(t,r.d)>90); });
+  var rows=(stock||[]).filter(function(p){return !p.isService;}).map(function(p){ return {n:p.name,q:idx.qty(p.id),d:last[p.id]||''}; }).filter(function(r){ return r.q>0 && (!r.d || AS_dayDiff(t,r.d)>90); });
   if(!rows.length) return AS_txt('مفيش أصناف راكدة.','شاشة الأصناف','stock');
   return AS_tbl(['الصنف','الرصيد','آخر بيع'], rows.slice(0,10).map(function(r){ return [r.n,AS_Q2(r.q),r.d||'ولا مرة']; }),rows.length+' صنف من غير حركة 3 شهور','شاشة الأصناف','stock');
 };
 AS_R.R_stock_negative=function(c){
   var idx=buildStockIndexes();
-  var rows=(stock||[]).filter(function(p){ return idx.qty(p.id)<-0.0001; });
+  var rows=(stock||[]).filter(function(p){ return !p.isService && idx.qty(p.id)<-0.0001; });
   if(!rows.length) return AS_txt('مفيش صنف برصيد سالب.','شاشة الأصناف','stock');
   return AS_tbl(['الصنف','الرصيد'], rows.slice(0,10).map(function(r){ return [r.name,AS_Q2(idx.qty(r.id))]; }),rows.length+' صنف بالسالب','شاشة الأصناف','stock');
 };
@@ -21979,7 +22027,7 @@ AS_R.R_stock_no_barcode=function(c){
   return AS_cnt(rows.length, rows.slice(0,5).map(function(r){return r.name;}).join(' · '),'شاشة الأصناف','stock');
 };
 AS_R.R_stock_no_price=function(c){
-  var rows=(stock||[]).filter(function(p){return !(typeof isRawCategory==='function'&&isRawCategory(p)) && !(Number(p.price)>0);});
+  var rows=(stock||[]).filter(function(p){return !p.isService && !(typeof isRawCategory==='function'&&isRawCategory(p)) && !(Number(p.price)>0);});
   return AS_cnt(rows.length, rows.slice(0,5).map(function(r){return r.name;}).join(' · '),'شاشة الأصناف','stock');
 };
 AS_R.R_stock_no_cost=function(c){
@@ -22008,7 +22056,7 @@ AS_R.R_stock_expiring=function(c){
   var curYM=t.slice(0,7);
   var limYM=(typeof addMonthsToYYYYMM==='function')?addMonthsToYYYYMM(curYM, Number(expiryAlertMonths)||2):curYM;
   var idx=buildStockIndexes(), rows=[];
-  (stock||[]).forEach(function(p){ idx.batches(p.id).forEach(function(b){ if(b[0]!=='—'&&b[0]>=curYM&&b[0]<=limYM) rows.push({n:p.name,e:b[0],q:b[1]}); }); });
+  (stock||[]).forEach(function(p){ if(p.isService) return; idx.batches(p.id).forEach(function(b){ if(b[0]!=='—'&&b[0]>=curYM&&b[0]<=limYM) rows.push({n:p.name,e:b[0],q:b[1]}); }); });
   if(!rows.length) return AS_txt('مفيش دفعات صلاحيتها قربت.','شاشة الأصناف','stock');
   rows.sort(function(a,b){return a.e.localeCompare(b.e);});
   return AS_tbl(['الصنف','الصلاحية','الكمية'], rows.slice(0,10).map(function(r){ return [r.n,r.e,AS_Q2(r.q)]; }),'','شاشة الأصناف','stock');
@@ -22017,14 +22065,14 @@ AS_R.R_stock_expired=function(c){
   var t=(typeof businessDate==='function')?businessDate():AS_dstr(new Date());
   var curYM=t.slice(0,7);
   var idx=buildStockIndexes(), rows=[];
-  (stock||[]).forEach(function(p){ idx.batches(p.id).forEach(function(b){ if(b[0]!=='—'&&b[0]<curYM) rows.push({n:p.name,e:b[0],q:b[1]}); }); });
+  (stock||[]).forEach(function(p){ if(p.isService) return; idx.batches(p.id).forEach(function(b){ if(b[0]!=='—'&&b[0]<curYM) rows.push({n:p.name,e:b[0],q:b[1]}); }); });
   if(!rows.length) return AS_txt('مفيش دفعات منتهية الصلاحية.','شاشة الأصناف','stock');
   rows.sort(function(a,b){return a.e.localeCompare(b.e);});
   return AS_tbl(['الصنف','انتهت في','الكمية'], rows.slice(0,10).map(function(r){ return [r.n,r.e,AS_Q2(r.q)]; }),'','شاشة الأصناف','stock');
 };
 AS_R.R_stock_gap=function(c){
   var b=computeInventoryBook();
-  var rows=b.rows.filter(function(r){ return Math.abs(r.gap)>0.01; });
+  var rows=b.rows.filter(function(r){ return !r.p.isService && Math.abs(r.gap)>0.01; });
   if(!rows.length) return AS_txt('مفيش فرق بين رصيد الأصناف الفعلي ودفتر المخزون.','تقرير قيمة المخزون','stock');
   return AS_tbl(['الصنف','الفرق'], rows.slice(0,10).map(function(r){ return [r.p.name,AS_Q2(r.gap)]; }),rows.length+' صنف فيه فرق','تقرير قيمة المخزون','stock');
 };
@@ -22035,7 +22083,7 @@ AS_R.R_cogs=function(c){
 AS_R.R_item_profit=function(c){
   if(!c.ent) return AS_txt('أنهي صنف؟ اكتب اسمه.');
   var e=AS_itemProfitMap(c.from,c.to)[c.ent.id]||{sales:0,cost:0};
-  return AS_num(e.sales-e.cost,'صافي مبيعات '+AS_F(e.sales)+' − تكلفة '+AS_F(e.cost)+' — '+c.ent.name,'تقرير ربحية الأصناف','reports');
+  return AS_num(e.sales-e.cost,'صافي مبيعات '+AS_F(e.sales)+' − تكلفة '+AS_F(e.cost)+(e.damage>0.004?' شاملة تالف '+AS_F(e.damage):'')+' — '+c.ent.name,'تقرير ربحية الأصناف','reports');
 };
 AS_R.R_item_margin=function(c){
   if(!c.ent) return AS_txt('أنهي صنف؟ اكتب اسمه.');
@@ -22105,10 +22153,15 @@ AS_R.R_subunits=function(c){
 
 /* ===== الأرباح والتقارير المالية ===== */
 function AS_pmv(a,rev,from,to){ var m=accountPeriodMovement(a,from,to); return rev?(m.totalCredit-m.totalDebit):(m.totalDebit-m.totalCredit); }
+// إجمالي مصاريف صافي سالب (استرداد/تسوية أكبر من المصروف) يتعرض موجبًا باسمه
+// الحقيقي في كل إجابات المساعد، زي قائمة الدخل وإقفال اليوم — لا رقم سالب خام.
+function AS_expRow(label,val,negLabel){ return val<-0.004?['(+) استرداد/تسوية '+(negLabel||('— '+label)),AS_F(-val)]:[label,AS_F(val)]; }
 AS_R.R_profit_today=function(c){
   var d=(typeof businessDate==='function')?businessDate():AS_dstr(new Date());
   var s=dailyProfitSnapshot(d);
-  return AS_num(s.netProfit,'مبيعات '+AS_F(s.sales)+' − تكلفة '+AS_F(s.cogs)+' − مصاريف '+AS_F(s.expensesToday),'إقفال اليوم','reports');
+  var _expTxt=s.expensesToday<-0.004?' + استرداد/تسوية مصاريف '+AS_F(-s.expensesToday):' − مصاريف '+AS_F(s.expensesToday);
+  var _deTxt=s.discountEarned>0.004?' + خصم مكتسب '+AS_F(s.discountEarned):(s.discountEarned<-0.004?' − تسوية خصم مكتسب '+AS_F(-s.discountEarned):'');
+  return AS_num(s.netProfit,'مبيعات '+AS_F(s.sales)+' − تكلفة '+AS_F(s.cogs)+_expTxt+_deTxt,'إقفال اليوم','reports');
 };
 AS_R.R_profit=function(c){
   var net=AS_pmv('sales',true,c.from,c.to)-AS_pmv('cogs',false,c.from,c.to)-AS_pmv('directcost',false,c.from,c.to)-AS_pmv('opex',false,c.from,c.to)-AS_pmv('discountAllowed',false,c.from,c.to)+AS_pmv('discountEarned',true,c.from,c.to);
@@ -22122,11 +22175,14 @@ AS_R.R_profit_gross=function(c){
 AS_R.R_margin=function(c){
   var sales=AS_pmv('sales',true,c.from,c.to), gross=AS_pmv('sales',true,c.from,c.to)-AS_pmv('cogs',false,c.from,c.to);
   if(!sales) return AS_txt('مفيش مبيعات في الفترة دي.');
-  return {v:(gross/sales*100),u:'%',sub:'مجمل الربح '+AS_F(gross)+' من مبيعات '+AS_F(sales),src:'قائمة الدخل',tab:'reports',pct:true};
+  var _m=_calmMarginPct(gross,sales);
+  if(_m===null) return AS_txt('الهامش مش معبّر في الفترة دي عشان المبيعات صغيرة قصاد التكلفة — مجمل الربح '+AS_F(gross)+' ج من مبيعات '+AS_F(sales)+' ج.','قائمة الدخل','reports');
+  return {v:_m,u:'%',sub:'مجمل الربح '+AS_F(gross)+' من مبيعات '+AS_F(sales),src:'قائمة الدخل',tab:'reports',pct:true};
 };
 AS_R.R_income_statement=function(c){
   var s=AS_pmv('sales',true,c.from,c.to), cg=AS_pmv('cogs',false,c.from,c.to), dc=AS_pmv('directcost',false,c.from,c.to), ox=AS_pmv('opex',false,c.from,c.to), da=AS_pmv('discountAllowed',false,c.from,c.to), de=AS_pmv('discountEarned',true,c.from,c.to);
-  return AS_tbl(['البند','المبلغ'],[['إيرادات المبيعات',AS_F(s)],['(-) تكلفة البضاعة المباعة',AS_F(cg)],['= مجمل الربح',AS_F(s-cg)],['(-) تكلفة مباشرة',AS_F(dc)],['(-) مصاريف تشغيلية',AS_F(ox)],['(-) خصم مسموح',AS_F(da)],['(+) خصم مكتسب',AS_F(de)],['= صافي الربح',AS_F(s-cg-dc-ox-da+de)]],'','قائمة الدخل','reports');
+  var _e=function(l,v){var d=_expenseDisplay(l,v);return [d.label,AS_F(d.val)];}, _i=function(l,v){var d=_incomeDisplay(l,v);return [d.label,AS_F(d.val)];};
+  return AS_tbl(['البند','المبلغ'],[['إيرادات المبيعات',AS_F(s)],_e('تكلفة البضاعة المباعة',cg),['= مجمل الربح',AS_F(s-cg)],_e('تكلفة مباشرة',dc),_e('مصاريف تشغيلية',ox),_e('خصم مسموح',da),_i('خصم مكتسب',de),['= صافي الربح',AS_F(s-cg-dc-ox-da+de)]],'','قائمة الدخل','reports');
 };
 AS_R.R_balance_sheet=function(c){
   var up=c.to||undefined;
@@ -22167,7 +22223,7 @@ AS_R.R_cash_flow=function(c){
       else inFlow+=d-cr;
     });
   });
-  var rows=[['داخل',AS_F(inFlow)],['خارج',AS_F(outFlow)],['الصافي التشغيلي',AS_F(inFlow-outFlow)]];
+  var rows=[inFlow<-0.004?['(-) تسوية داخل',AS_F(-inFlow)]:['داخل',AS_F(inFlow)],outFlow<-0.004?['(+) استرداد/تسوية مدفوعات',AS_F(-outFlow)]:['خارج',AS_F(outFlow)],['الصافي التشغيلي',AS_F(inFlow-outFlow)]];
   if(Math.abs(openingAdj)>0.01) rows.push(['أرصدة افتتاحية',AS_F(openingAdj)]);
   return AS_tbl(['البند','المبلغ'],rows,'من قيود النقدية والبنوك والمحفظة','التدفقات النقدية','reports');
 };
@@ -22267,6 +22323,7 @@ AS_R.R_breakeven=function(c){
   var ox=AS_pmv('opex',false,c.from,c.to)+AS_pmv('directcost',false,c.from,c.to);
   var sales=AS_pmv('sales',true,c.from,c.to), gross=sales-AS_pmv('cogs',false,c.from,c.to);
   if(!sales||gross<=0) return AS_txt('مش قادر أحسب نقطة التعادل من غير مبيعات كافية في الفترة دي.');
+  if(ox<-0.004) return AS_num(0,'استرداد/تسوية مصاريف '+AS_F(-ox)+' غطت المصروفات الثابتة، فمفيش مبيعات مطلوبة لتغطيتها في الفترة دي · نسبة مجمل ربح '+Math.round(gross/sales*100)+'%','قائمة الدخل','reports');
   return AS_num(ox/(gross/sales),'مصروفات ثابتة '+AS_F(ox)+' ونسبة مجمل ربح '+Math.round(gross/sales*100)+'%','قائمة الدخل','reports');
 };
 AS_R.R_compare_profit=function(c){
@@ -22279,9 +22336,9 @@ AS_R.R_why_profit_down=function(c){
   var t=(typeof businessDate==='function')?businessDate():AS_dstr(new Date());
   var bd=AS_parseD(t), m0=AS_dstr(new Date(bd.getFullYear(),bd.getMonth(),1));
   var cur={sales:AS_pmv('sales',true,m0,t),cogs:AS_pmv('cogs',false,m0,t),exp:AS_pmv('opex',false,m0,t)+AS_pmv('directcost',false,m0,t)};
-  var rows=[['المبيعات',AS_F(cur.sales)],['تكلفة البضاعة',AS_F(cur.cogs)],['المصروفات',AS_F(cur.exp)]];
+  var rows=[['المبيعات',AS_F(cur.sales)],['تكلفة البضاعة',AS_F(cur.cogs)],AS_expRow('المصروفات',cur.exp,'مصاريف')];
   var top=(expenses||[]).filter(function(e){return e.date>=m0&&e.date<=t;}).sort(function(a,b){return b.amount-a.amount;}).slice(0,3);
-  top.forEach(function(e){ rows.push(['أكبر مصروف: '+e.label,AS_F(e.amount)]); });
+  top.forEach(function(e){ rows.push(AS_expRow('أكبر مصروف: '+e.label,Number(e.amount)||0)); });
   return AS_tbl(['البند','المبلغ'], rows,'أكبر المؤثرات على ربح الشهر ده','قائمة الدخل','reports');
 };
 AS_R.R_recover_negative=function(c){
@@ -22429,12 +22486,16 @@ AS_R.R_liquidity=function(c){
 /* ===== المصروفات ===== */
 AS_R.R_expenses=function(c){
   var e=AS_in(AS_vis(expenses),c.from,c.to);
-  return AS_num(AS_sum(e,function(x){return x.amount;}), e.length+' مصروف','شاشة المصروفات','expenses');
+  var tot=AS_sum(e,function(x){return x.amount;});
+  if(tot<-0.004) return AS_num(-tot,'استرداد/تسوية مصاريف صافي · '+e.length+' مصروف','شاشة المصروفات','expenses');
+  var net=(typeof isRestrictedRole==='function'&&isRestrictedRole())?tot:AS_pmv('opex',false,c.from,c.to)+AS_pmv('directcost',false,c.from,c.to);
+  if(net<-0.004) return AS_num(tot,e.length+' مصروف مسجل · صافيها بعد الاسترداد: استرداد/تسوية مصاريف '+AS_F(-net),'شاشة المصروفات','expenses');
+  return AS_num(tot, e.length+' مصروف','شاشة المصروفات','expenses');
 };
 AS_R.R_expenses_top=function(c){
   var m={};
   AS_in(AS_vis(expenses),c.from,c.to).forEach(function(e){ m[e.label]=(m[e.label]||0)+e.amount; });
-  var rows=Object.keys(m).map(function(k){ return {n:k,v:m[k]}; }).sort(function(a,b){return b.v-a.v;}).slice(0,10).map(function(r){ return [r.n,AS_F(r.v)]; });
+  var rows=Object.keys(m).map(function(k){ return {n:k,v:m[k]}; }).sort(function(a,b){return b.v-a.v;}).slice(0,10).map(function(r){ return AS_expRow(r.n,r.v); });
   if(!rows.length) return AS_txt('مفيش مصروفات في الفترة دي.');
   return AS_tbl(['البند','المبلغ'], rows,'','شاشة المصروفات','expenses');
 };
@@ -22446,14 +22507,14 @@ AS_R.R_expenses_by_type=function(c){
     else if(e.costType==='indirect') ind+=a;
     else none+=a;
   });
-  var rows=[['مباشر (تكلفة بضاعة)',AS_F(dir)],['غير مباشر (تشغيلي)',AS_F(ind)],['بدون تصنيف',AS_F(none)]];
-  if(dir+ind+none<=0) return AS_txt('مفيش مصروفات في الفترة دي.');
+  var rows=[AS_expRow('مباشر (تكلفة بضاعة)',dir),AS_expRow('غير مباشر (تشغيلي)',ind),AS_expRow('بدون تصنيف',none)];
+  if(!AS_in(AS_vis(expenses),c.from,c.to).length) return AS_txt('مفيش مصروفات في الفترة دي.');
   return AS_tbl(['التصنيف','المبلغ'], rows,'حسب تصنيف قائمة الدخل','شاشة المصروفات','expenses');
 };
 AS_R.R_expenses_by_nature=function(c){
   var f=0,v=0,e=AS_in(AS_vis(expenses),c.from,c.to);
   e.forEach(function(x){ if(x.costNature==='fixed') f+=x.amount; else if(x.costNature==='variable') v+=x.amount; });
-  return AS_tbl(['النوع','المبلغ'],[['ثابت',AS_F(f)],['متغير',AS_F(v)],['من غير طبيعة',AS_F(AS_sum(e,function(x){return x.amount;})-f-v)]],'','شاشة المصروفات','expenses');
+  return AS_tbl(['النوع','المبلغ'],[AS_expRow('ثابت',f),AS_expRow('متغير',v),AS_expRow('من غير طبيعة',AS_sum(e,function(x){return x.amount;})-f-v)],'','شاشة المصروفات','expenses');
 };
 AS_R.R_expenses_no_type=function(c){
   var rows=AS_in(AS_vis(expenses),c.from,c.to).filter(function(e){return !e.costType;});
@@ -22466,9 +22527,9 @@ AS_R.R_expenses_by_source=function(c){
   var ip=AS_sum(e.filter(function(x){return x.paidFrom==='bank'&&x.method==='instapay';}),function(x){return x.amount;});
   var wal=AS_sum(e.filter(function(x){return x.paidFrom==='wallet';}),function(x){return x.amount;});
   var cash=AS_sum(e,function(x){return x.amount;})-bank-ip-wal;
-  var rows=[['الخزنة',AS_F(cash)],['البنك',AS_F(bank)]];
-  if(ip>0.001) rows.push(['إنستا باي',AS_F(ip)]);
-  rows.push(['المحفظة',AS_F(wal)]);
+  var rows=[AS_expRow('الخزنة',cash),AS_expRow('البنك',bank)];
+  if(Math.abs(ip)>0.001) rows.push(AS_expRow('إنستا باي',ip));
+  rows.push(AS_expRow('المحفظة',wal));
   return AS_tbl(['المصدر','المبلغ'],rows,'','شاشة المصروفات','expenses');
 };
 AS_R.R_expenses_avg=function(c){
@@ -22476,11 +22537,14 @@ AS_R.R_expenses_avg=function(c){
   AS_vis(expenses).forEach(function(e){ var k=String(e.date||'').slice(0,7); if(k) months[k]=(months[k]||0)+e.amount; });
   var ks=Object.keys(months);
   if(!ks.length) return AS_txt('مفيش مصروفات مسجلة.');
-  return AS_num(AS_sum(ks,function(k){return months[k];})/ks.length, ks.length+' شهر','شاشة المصروفات','expenses');
+  var avg=AS_sum(ks,function(k){return months[k];})/ks.length;
+  if(avg<-0.004) return AS_num(-avg,'استرداد/تسوية مصاريف في المتوسط · '+ks.length+' شهر','شاشة المصروفات','expenses');
+  return AS_num(avg, ks.length+' شهر','شاشة المصروفات','expenses');
 };
 AS_R.R_expenses_ratio=function(c){
   var ex=AS_sum(AS_in(AS_vis(expenses),c.from,c.to),function(x){return x.amount;}), s=AS_sum(AS_in(AS_vis(invoices),c.from,c.to),function(i){return i.total;});
   if(!s) return AS_txt('مفيش مبيعات في الفترة دي.');
+  if(ex<-0.004) return {v:(-ex/s*100),u:'%',sub:'استرداد/تسوية مصاريف '+AS_F(-ex)+' من مبيعات '+AS_F(s),src:'شاشة المصروفات',tab:'expenses',pct:true};
   return {v:(ex/s*100),u:'%',sub:'مصروفات '+AS_F(ex)+' من مبيعات '+AS_F(s),src:'شاشة المصروفات',tab:'expenses',pct:true};
 };
 AS_R.R_expenses_search=function(c){
@@ -22488,7 +22552,7 @@ AS_R.R_expenses_search=function(c){
   if(!q) return AS_txt('اكتب اسم بند المصروف اللي بتدوّر عليه.','شاشة المصروفات','expenses');
   var rows=AS_in(AS_vis(expenses),c.from,c.to).filter(function(e){ return AS_norm(e.label).indexOf(q)>=0; }).slice(0,10);
   if(!rows.length) return AS_txt('مفيش مصروف بالاسم ده في الفترة.');
-  return AS_tbl(['البند','التاريخ','المبلغ'], rows.map(function(e){ return [e.label,e.date,AS_F(e.amount)]; }),'','شاشة المصروفات','expenses');
+  return AS_tbl(['البند','التاريخ','المبلغ'], rows.map(function(e){ var r=AS_expRow(e.label,Number(e.amount)||0); return [r[0],e.date,r[1]]; }),'','شاشة المصروفات','expenses');
 };
 
 /* ===== المرتجعات ===== */
@@ -22683,7 +22747,7 @@ var AS_STEPS={
  G9:['إزاي تعمل فاتورة',['افتح تبويب «الفواتير» واضغط «فاتورة جديدة»','اختار العميل (أو «نقدي» للكاش)','ضيف الأصناف بالكمية والسعر','لو فيه خصم، حدده على السطر أو على إجمالي الفاتورة','اختار كاش أو آجل، واحفظ','لو آجل، سجّل التحصيل بعدها من شاشة التحصيل'],'invoices','شاشة الفواتير'],
  G10:['إزاي تسجل تحصيل',['افتح تبويب «التحصيل»','اضغط «تحصيل جديد»','اختار العميل والمبلغ والتاريخ','لو فيه خصم تحصيل، اكتبه','اختار «اتحصّل من»: الخزنة أو المحفظة أو إنستا باي','احفظ'],'payments','شاشة التحصيل'],
  G11:['إزاي تعمل مرتجع',['افتح تبويب «المرتجعات»','اضغط «مرتجع جديد»','اختار العميل والفاتورة الأصلية','حدد الكميات المرتجعة (البرنامج بيحسب المتاح من كل صنف)','اختار مردود نقدي أو بالرصيد','احفظ'],'returns','شاشة المرتجعات'],
- G12:['إزاي تعمل جرد',['عدّ الصنف وقارن عدّك برصيد البرنامج في شاشة الأصناف','من شاشة الأصناف اضغط «+ حركة مخزن» واختار الصنف','لو الفعلي أقل من الرصيد: اختار «صادر» واكتب كمية الفرق بس (مثال: الرصيد 10 وعدّيت 8 اكتب 2) وسبب الصرف «تسوية جرد / تعديل رصيد»','لو الفعلي أكتر من الرصيد: اختار «وارد» واكتب كمية الفرق بس','متكتبش الكمية الفعلية كلها — خانة الكمية دي كمية الفرق اللي هتتخصم أو تتزود','راجع رصيد الصنف بعد الحفظ واتأكد إنه بقى قد عدّك'],'stock','شاشة الأصناف'],
+ G12:['إزاي تعمل جرد',['عدّ الصنف وقارن عدّك برصيد البرنامج في شاشة الأصناف','من شاشة الأصناف اضغط «+ حركة مخزن» واختار الصنف','لو الفعلي أقل من الرصيد: اختار «صادر» واكتب كمية الفرق بس (مثال: الرصيد 10 وعدّيت 8 اكتب 2) وسبب الصرف «تسوية جرد / تعديل رصيد (لا يؤثر على الربح)»','لو الفعلي أكتر من الرصيد: اختار «وارد» واكتب كمية الفرق بس','متكتبش الكمية الفعلية كلها — خانة الكمية دي كمية الفرق اللي هتتخصم أو تتزود','راجع رصيد الصنف بعد الحفظ واتأكد إنه بقى قد عدّك'],'stock','شاشة الأصناف'],
  G13:['إزاي تظبط حد النفاد',['افتح الصنف من شاشة الأصناف','في بيانات الصنف اكتب «حد النفاد» الخاص بيه','لو سبته فاضي، بيستخدم الحد العام من الإعدادات'],'stock','شاشة الأصناف'],
  G14:['إزاي تضيف مصروف',['افتح تبويب «المصروفات»','اضغط «مصروف جديد»','اختار البند أو اكتبه، واكتب المبلغ والتاريخ','حدد التصنيف (مباشر/غير مباشر) والطبيعة (ثابت/متغير)','اختار مصدر الدفع: الخزنة أو البنك أو المحفظة','احفظ'],'expenses','شاشة المصروفات'],
  G15:['إزاي تعمل نسخة احتياطية',['من الرئيسية اضغط «احفظ النسخة»','اختار «حفظ في الملفات» أو ابعتها لنفسك على واتساب','البرنامج بيحاول يعمل نسخة تلقائيًا كل يوم — بس الأضمن إنك تحفظها بنفسك'],'home','النسخ الاحتياطي'],
@@ -22758,16 +22822,16 @@ function AS_guides(){
     if(nb.length) g.push({id:'H11',lv:'تحسين',t:'أصناف بلا باركود',m:'فيه '+nb.length+' صنف من غير باركود — السكان والكاشير أبطأ.',tab:'stock'});
     var nt=(stock||[]).filter(function(p){return !p.isService && !(Number(p.lowStockThreshold)>0);});
     if(nt.length) g.push({id:'H12',lv:'تحسين',t:'أصناف على الحد الافتراضي',m:'فيه '+nt.length+' صنف على حد النفاد الافتراضي ('+AS_Q2(lowStockDefault||10)+') — ظبط حد لكل صنف.',tab:'stock'});
-    var np=(stock||[]).filter(function(p){return !(typeof isRawCategory==='function'&&isRawCategory(p)) && !(Number(p.price)>0);});
+    var np=(stock||[]).filter(function(p){return !p.isService && !(typeof isRawCategory==='function'&&isRawCategory(p)) && !(Number(p.price)>0);});
     if(np.length) g.push({id:'H13',lv:'مهم',t:'أصناف بلا سعر بيع',m:'فيه '+np.length+' صنف من غير سعر بيع — مش هيظهر في قائمة الأسعار.',tab:'stock'});
-    var ng=(stock||[]).filter(function(p){ return needIdx().qty(p.id)<-0.0001; });
+    var ng=(stock||[]).filter(function(p){ return !p.isService && needIdx().qty(p.id)<-0.0001; });
     if(ng.length) g.push({id:'H14',lv:'مانع',t:'أصناف برصيد سالب',m:'فيه '+ng.length+' صنف رصيده بالسالب — المخزون محتاج مراجعة.',tab:'stock'});
-    var gapRows=needBook().rows.filter(function(r){ return Math.abs(r.gap)>0.01; });
+    var gapRows=needBook().rows.filter(function(r){ return !r.p.isService && Math.abs(r.gap)>0.01; });
     if(gapRows.length) g.push({id:'H15',lv:'مهم',t:'فرق دفتر المخزون',m:'فيه '+gapRows.length+' صنف فيه فرق بين الرصيد الفعلي ودفتر المخزون — افتح تقرير قيمة المخزون.',tab:'stock'});
     var low=(stock||[]).filter(function(p){ if(p.isService) return false; var q=needIdx().qty(p.id); return q>0 && q<lowStockThresholdFor(p); });
     if(low.length) g.push({id:'H16',lv:'تحسين',t:'قارب على النفاد',m:'فيه '+low.length+' صنف هتخلص: '+low.slice(0,3).map(function(p){return p.name;}).join(' · '),tab:'stock'});
     var limYM=(typeof addMonthsToYYYYMM==='function')?addMonthsToYYYYMM(t.slice(0,7),Number(expiryAlertMonths)||2):t.slice(0,7), exp=[], gIdx=needIdx();
-    (stock||[]).forEach(function(p){ gIdx.batches(p.id).forEach(function(b){ if(b[0]!=='—'&&b[0]<=limYM) exp.push(p.name); }); });
+    (stock||[]).forEach(function(p){ if(p.isService) return; gIdx.batches(p.id).forEach(function(b){ if(b[0]!=='—'&&b[0]<=limYM) exp.push(p.name); }); });
     if(exp.length) g.push({id:'H17',lv:'مهم',t:'صلاحية قربت',m:'فيه '+exp.length+' دفعة صلاحيتها قربت أو انتهت: '+exp.slice(0,3).join(' · '),tab:'stock'});
     var nph=(clients||[]).filter(function(c){return !String(c.phone||'').trim();});
     if(nph.length) g.push({id:'H18',lv:'مهم',t:'عملاء بلا تليفون',m:'فيه '+nph.length+' عميل من غير تليفون — مش هتقدر تبعت تذكير واتساب.',tab:'clients'});
