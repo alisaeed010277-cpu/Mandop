@@ -280,6 +280,19 @@ input:focus,select:focus{outline:2px solid #2E86C1;}
 .header-actions{display:flex;gap:5px;margin-top:8px;}
 .hdr-btn{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.20);color:#fff;border-radius:7px;padding:6px 8px;font-size:10.5px;font-weight:bold;cursor:pointer;white-space:nowrap;min-width:0;flex:1;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:inline-flex;align-items:center;justify-content:center;gap:3px;}
 .hdr-btn:active{background:rgba(255,255,255,.24);}
+/* موبايل: أزرار الهيدر الستة (وأكتر مع تبديل المستخدم/التسليم) ما بتكفيش صف واحد
+   على 375/390 فالنص كان بيفيض فوق الجيران، وتبويبات المخزن الخمسة (مع المخزن
+   الفرعي) كانت بتوسّع الصفحة كلها لـ449px. الحل التفاف لصفوف مقروءة بدل قصّ النص.
+   سطح المكتب (>=1024) برّه القاعدة دي خالص ويفضل صف واحد زي ما هو. */
+@media (max-width:560px){
+  .header-actions{flex-wrap:wrap;}
+  .hdr-btn{flex:1 1 calc(33.333% - 4px);overflow:hidden;padding:6px 4px;font-size:10px;}
+  .sub-tabs{flex-wrap:wrap;}
+  .sub-tabs>button{flex:1 1 auto;min-width:0;}
+}
+@media (max-width:340px){
+  .hdr-btn{padding:6px 2px;font-size:9px;}
+}
 .watermark{text-align:center;padding:3px;font-size:10px;color:var(--tx-aaa,#aaa);background:var(--bg-fff,#fff);border-top:1px solid var(--bd-eee,#eee);position:fixed;bottom:0;left:0;right:0;z-index:200;pointer-events:none;user-select:none;}
 .whatsapp-float{position:fixed;bottom:34px;left:16px;height:48px;background:#25D366;border-radius:30px;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 16px 0 12px;box-shadow:0 4px 12px rgba(0,0,0,.3);z-index:300;cursor:pointer;border:none;}
 .whatsapp-float:active{transform:scale(.95);}
@@ -1390,6 +1403,10 @@ function roleCanModify(rec){
 }
 
 function _roleScopeOwn(){ return isRestrictedRole() && _rolePermField('scope')!=='all'; }
+// كل أرجل الكشف/الملخص (فواتير+سداد+مرتجعات+رد نقدي) بنفس فلتر الدور — فلترة رجل واحدة بس
+// كانت بتقلب كشف العامل (P1-1). الرصيد الافتتاحي مستند مالك: يختفي عن scope:own ويظهر للمالك وscope:all.
+function _roleVis(rec){ return !isRestrictedRole() || roleCanSee(rec); }
+function _roleOpeningVisible(){ return !_roleScopeOwn(); }
 // عرض ربط مستند بمستند آخر (تحصيل/مرتجع مربوط بفاتورة): لو المستند المربوط خارج
 // نطاق الدور المقيد (ربط قديم شرعي مثلًا) يتعرض نص عام بلا رقم/مبلغ/تاريخ في
 // التفاصيل وPDF والحراري، والمالك (أو منح scope:'all') يشوف الرقم والمبلغ كما هو.
@@ -5589,7 +5606,560 @@ function _scPlan(changes){
     if(lh!==synced && !(c.coll==='settings' && synced===undefined && _scSettingsIsDefault(local))) plan.conflicts.push({kind:'edit',coll:c.coll,id:c.id,local:JSON.parse(JSON.stringify(local)),seq:c.seq,at:Date.now()});
     plan.replaces.push({coll:c.coll,rec,hash:rh,seq:c.seq});
   }
+  _scPlanBundles(plan);
   return plan;
+}
+// ---------- حزمة التعارض وكنس الأولاد المشتقة (P0-2/P0-3) ----------
+// تعديل مستند (فاتورة/مشتريات/مرتجع...) بيمسح أولاده القدام (حركات/تحصيل تلقائي/قيود)
+// وبيعمل أولاد جداد بمعرّفات جديدة. التعارض كان بيتحسم سجلًا بسجل: الأب نسخة الخادم
+// تكسب، بس أولاد النسخة الخاسرة المحلية يفضلوا ويترفعوا ويتضاعفوا على الجهازين،
+// و«استعادة نسختي» كانت بترجع الأب بس. الحل من غير أي مجموعة خادم جديدة ولا تغيير
+// بروتوكول (النسخة القديمة على جهاز تاني بتفضل تتزامن عادي):
+// (١) عند تعارض أب، أولاده المحليون المعدّلون بيتلقطوا في «حزمة» جوه سجل التعارض
+//     وبيتحجروا من البيانات قبل الرفع، فمبيتسربوش أصلًا. الاستعادة بتبدّل الحزم:
+//     أولاد النسخة الحالية يتشالوا (بحذف متزامن) وأولاد نسختي يرجعوا مع الأب وقيده.
+// (٢) كنس بعد كل دمج للي وصل فعلًا من نسخة قديمة (أو فساد قديم): يتيم أبوه محذوف
+//     معروفًا يتشال ويتبعت حذفه، وتكرار أولاد لا يطابق الأب الحالي إلا بمجموعة
+//     جزئية دقيقة يتشال الزائد منه، وقيد لا يطابق مستنده يتعاد ترحيله من المستند.
+//     الكنس محافظ: مبيشيلش إلا بدليل دقيق (أب محذوف معروف، أو مجموعة جزئية تساوي
+//     المتوقع بالضبط)، فحزمة لسه واصلة على دفعات أو أب لسه ما وصلش مبيتلمسش.
+const _SC_CHILD_DEFS=[
+  ['invoices','movements','invoiceId',null],
+  ['invoices','payments','invoiceId',p=>!!(p.isCashAuto||p.isDownPaymentAuto)],
+  ['purchases','movements','purchaseId',null],
+  ['purchases','supplierPayments','purchaseId',p=>!!(p.isCashAuto||p.isDownPaymentAuto)],
+  ['returns','movements','returnId',null],
+  ['purchaseReturns','movements','purchaseReturnId',null],
+  ['productions','movements','productionId',null],
+  ['productions','expenses','productionId',null],
+  ['subTransfers','movements','transferId',null],
+  ['checksPayable','supplierPayments','checkId',p=>!!p.isCheckAuto],
+  ['checksReceivable','payments','checkId',p=>!!p.isCheckAuto],
+];
+const _SC_OPENING_PREFIX={clients:'client-opening-',suppliers:'supplier-opening-',bankAccounts:'bank-opening-'};
+// مجموعات قيدها بيُعاد ترحيله من المستند نفسه في _scApplyChanges (backfills) لو اتشال
+const _SC_JOURNAL_BACKFILL_COLLS=['invoices','purchases','returns','purchaseReturns','payments','supplierPayments','expenses','checksPayable','checksReceivable','bankTransactions','walletTransactions','subCashTx','subTransfers','clients','suppliers','bankAccounts'];
+function _scDerivedChildren(parentColl,parentId,withJournals){
+  const out=[];
+  _SC_CHILD_DEFS.forEach(([pc,coll,key,only])=>{
+    if(pc!==parentColl) return;
+    const arr=_scGetColl(coll); if(!Array.isArray(arr)) return;
+    arr.forEach(rec=>{ if(rec && rec[key]===parentId && (!only||only(rec))) out.push({coll,rec}); });
+  });
+  if(['invoices','purchases','returns','purchaseReturns'].includes(parentColl))
+    movements.forEach(m=>{ if(m && m.mobCommFor===parentId) out.push({coll:'movements',rec:m}); });
+  if(parentColl==='stock')
+    movements.forEach(m=>{ if(m && m.productId===parentId && m.note==='رصيد افتتاحي') out.push({coll:'movements',rec:m}); });
+  if(withJournals){
+    const childIds=new Set(out.filter(x=>['payments','supplierPayments','expenses'].includes(x.coll)).map(x=>x.rec.id));
+    const openingId=_SC_OPENING_PREFIX[parentColl]?_SC_OPENING_PREFIX[parentColl]+parentId:null;
+    journalEntries.forEach(j=>{
+      if(!j || _scIsDerived('journalEntries',j)) return;
+      if(j.sourceId===parentId || childIds.has(j.sourceId) || (openingId && j.sourceId===openingId)) out.push({coll:'journalEntries',rec:j});
+    });
+  }
+  return out;
+}
+function _scIsDirty(coll,rec){
+  const fp=(__scState && __scState.fp[coll]||{})[rec.id];
+  return fp===undefined || fp!==_scFingerprint(coll,rec);
+}
+function _scCaptureBundle(plan,c){
+  const landed=new Set(plan.adds.concat(plan.replaces).map(x=>x.coll+'\u0000'+x.rec.id));
+  const removed=new Set(plan.removes.map(x=>x.coll+'\u0000'+x.id));
+  const bundle=[];
+  _scDerivedChildren(c.coll,c.id,false).forEach(({coll,rec})=>{
+    // ولد اترفع واتقبل في نفس دفعة سباق الرفع قبل ما التعارض يظهر: بصمته بقت
+    // متزامنة، بس تسلسله أعلى من تسلسل نسخة الأب الكاسبة (أولاد الكاسبة
+    // تسلسلهم قبل أبيهم في حزمتهم)، فهو من نسختي الخاسرة وبيتلقط برضه.
+    const raced=_scSeqOf(coll,rec.id)>(c.seq||0) && _scSeqOf(coll,rec.id)!==Number.MAX_SAFE_INTEGER;
+    if(!_scIsDirty(coll,rec) && !raced) return;
+    const fp=(__scState.fp[coll]||{})[rec.id];
+    // ولد معدّل في مكانه ونسخة الخادم منه ما اتغيرتش (مش واصل في الدمج ده): ده تعديل
+    // محلي مستقل مش مشتق من نسخة الأب الخاسرة، فمبيتحجرش وبيترفع عادي.
+    if(fp!==undefined && !raced && !landed.has(coll+'\u0000'+rec.id) && !removed.has(coll+'\u0000'+rec.id)) return;
+    bundle.push({coll,rec:JSON.parse(JSON.stringify(rec))});
+  });
+  const childIds=new Set(bundle.filter(b=>['payments','supplierPayments','expenses'].includes(b.coll)).map(b=>b.rec.id));
+  const openingId=_SC_OPENING_PREFIX[c.coll]?_SC_OPENING_PREFIX[c.coll]+c.id:null;
+  journalEntries.forEach(j=>{
+    if(!j || _scIsDerived('journalEntries',j)) return;
+    if(!(j.sourceId===c.id || childIds.has(j.sourceId) || (openingId && j.sourceId===openingId))) return;
+    if(!_scIsDirty('journalEntries',j)) return;
+    // قيد مفيش إعادة ترحيل له من المستند (رصيد افتتاحي مخزون مثلًا) مبيتحجرش إلا لو
+    // نسخة الخادم منه واصلة في الدمج ده أو الأب نفسه محذوف عن بُعد.
+    if(!_SC_JOURNAL_BACKFILL_COLLS.includes(c.coll) && !landed.has('journalEntries\u0000'+j.id) && c.kind!=='deleted_remote') return;
+    bundle.push({coll:'journalEntries',rec:JSON.parse(JSON.stringify(j))});
+  });
+  return bundle;
+}
+function _scPlanBundles(plan){
+  try{
+    plan.conflicts.forEach(c=>{ if(c.kind==='edit'||c.kind==='deleted_remote') c.bundle=_scCaptureBundle(plan,c); });
+    const bundled=new Set();
+    plan.conflicts.forEach(c=>(c.bundle||[]).forEach(b=>bundled.add(b.coll+'\u0000'+b.rec.id)));
+    // تعارض الولد/القيد نفسه بقى جزء من حزمة أبوه: مبيتعرضش لوحده في القائمة.
+    // وحذفي المحلي لمستند × تعديلهم: قيد المستند (معرّفه الحتمي فيه معرّف أبوه)
+    // تعارضه تابع لتعارض المستند نفسه، فمبيتعرضش لوحده برضه.
+    const delLocalParents=plan.conflicts.filter(c=>c.kind==='deleted_local'&&c.coll!=='journalEntries').map(c=>c.id);
+    plan.conflicts=plan.conflicts.filter(c=>!bundled.has(c.coll+'\u0000'+c.id)
+      && !(c.kind==='deleted_local'&&c.coll==='journalEntries'&&delLocalParents.some(pid=>c.id.includes('|'+pid+'|'))));
+  }catch(e){}
+}
+function _scKillRecord(coll,rec){
+  const arr=_scGetColl(coll); if(!Array.isArray(arr)) return 0;
+  const i=arr.findIndex(x=>x && x.id===rec.id); if(i<0) return 0;
+  arr.splice(i,1); try{ recordDeletion(coll,rec.id); }catch(e){}
+  let n=1;
+  if(['payments','supplierPayments','expenses'].includes(coll)){
+    journalEntries.filter(j=>j && j.sourceId===rec.id && !_scIsDerived('journalEntries',j))
+      .forEach(j=>{ n+=_scKillRecord('journalEntries',j); });
+  }
+  return n;
+}
+function _scParentDeleted(coll,id){
+  return ((__scState && __scState.fp[coll]||{})[id]==='del')
+    || !!(deletedIds && Array.isArray(deletedIds[coll]) && deletedIds[coll].includes(id));
+}
+function _scExpectedMovements(coll,doc){
+  const exp=new Map();
+  const add=(pid,type,qty)=>{ qty=Number(qty)||0; if(!pid||!(qty>0)) return; const k=pid+'\u0000'+type; exp.set(k,(exp.get(k)||0)+qty); };
+  const lines=Array.isArray(doc.lines)?doc.lines:[];
+  if(coll==='invoices') lines.forEach(l=>add(l.productId,'out',lineMainQty(l)+lineMainBonus(l)));
+  else if(coll==='purchases') lines.forEach(l=>add(l.productId,'in',(Number(l.qty)||0)+(Number(l.bonus)||0)));
+  else if(coll==='returns') lines.forEach(l=>add(l.productId,'in',lineMainQty(l)));
+  else if(coll==='purchaseReturns') lines.forEach(l=>add(l.productId,'out',Number(l.qty)||0));
+  else if(coll==='productions'){ (doc.inputs||[]).forEach(inp=>add(inp.productId,'out',inp.qty)); add(doc.outputProductId,'in',doc.outputQty); }
+  else if(coll==='subTransfers') add(doc.productId,'in',doc.qty);
+  return exp;
+}
+function _scSeqOf(coll,id){
+  const s=(__scState && __scState.base[coll]||{})[id];
+  return Number.isInteger(s)?s:Number.MAX_SAFE_INTEGER;
+}
+// مجموعة جزئية تساوي المتوقع بالضبط (تفضيل الأقدم تسلسلًا = مجموعة النسخة الكاسبة،
+// لأنها اترفعت الأول). سقف عقد: لو البحث كبر بنرجع null ومبنكنسش حاجة.
+function _scSubsetExact(items,expected){
+  const n=items.length, suffix=new Array(n+1).fill(0);
+  for(let i=n-1;i>=0;i--) suffix[i]=suffix[i+1]+(Number(items[i].qty)||0);
+  let nodes=0;
+  const dfs=(i,sum,keep)=>{
+    if(++nodes>20000) return null;
+    if(Math.abs(sum-expected)<=1e-6) return keep;
+    if(i>=n || sum>expected+1e-6 || sum+suffix[i]<expected-1e-6) return null;
+    const withI=dfs(i+1,sum+(Number(items[i].qty)||0),keep.concat(items[i]));
+    if(withI) return withI;
+    return dfs(i+1,sum,keep);
+  };
+  return dfs(0,0,[]);
+}
+// أولاد زائدون عن مستندهم الحالي بدليل دقيق (تكرار نسخة خاسرة وصل من جهاز قديم)
+function _scExcessChildren(coll,doc){
+  const out=[];
+  const movDef=_SC_CHILD_DEFS.find(d=>d[0]===coll && d[1]==='movements');
+  if(movDef){
+    const movs=movements.filter(m=>m && m[movDef[2]]===doc.id && !m.mobCommFor);
+    // مستند أولاده أكتر من دفعة مزامنة كاملة ممكن يوصل على دفعات: مفيش كنس تكرار له
+    if(movs.length && movs.length<=90 && movs.every(m=>(Number(m.qty)||0)>0)){
+      const exp=_scExpectedMovements(coll,doc), groups=new Map();
+      movs.forEach(m=>{ const k=m.productId+'\u0000'+m.type; if(!groups.has(k)) groups.set(k,[]); groups.get(k).push(m); });
+      let ok=true; const excess=[];
+      groups.forEach((items,k)=>{
+        const e=exp.get(k)||0, total=items.reduce((s,m)=>s+(Number(m.qty)||0),0);
+        if(total<=e+1e-6) return;
+        const sorted=items.slice().sort((a,b)=>_scSeqOf('movements',a.id)-_scSeqOf('movements',b.id)||String(a.id).localeCompare(String(b.id)));
+        const keep=_scSubsetExact(sorted,e);
+        if(!keep){ ok=false; return; }
+        const keepIds=new Set(keep.map(m=>m.id));
+        items.forEach(m=>{ if(!keepIds.has(m.id)) excess.push(m); });
+      });
+      if(ok) excess.forEach(m=>out.push({coll:'movements',rec:m}));
+    }
+  }
+  const autoDef=_SC_CHILD_DEFS.find(d=>d[0]===coll && (d[1]==='payments'||d[1]==='supplierPayments'));
+  if(autoDef){
+    const arr=_scGetColl(autoDef[1]);
+    let autos=arr.filter(p=>p && p[autoDef[2]]===doc.id && autoDef[3](p));
+    if(coll==='invoices'||coll==='purchases'){
+      // تحصيل كاش على مستند آجل (أو دفعة أولى على كاش) أثر نسخة خاسرة: التعديل
+      // الواحد بيولّد تحصيلًا تلقائيًا واحدًا من النوع الصح بس.
+      const mismatch=autos.filter(p=>doc.isCash?!!p.isDownPaymentAuto:!!p.isCashAuto);
+      mismatch.forEach(p=>out.push({coll:autoDef[1],rec:p}));
+      autos=autos.filter(p=>!mismatch.includes(p));
+    }
+    if(autos.length>1){
+      const manual=(coll==='invoices'||coll==='purchases')
+        ? arr.filter(p=>p && p[autoDef[2]]===doc.id && !autoDef[3](p)).reduce((s,p)=>s+(Number(p.amount)||0),0) : 0;
+      const want=(coll==='checksPayable'||coll==='checksReceivable')?(Number(doc.amount)||0)
+        :(doc.isCash?Math.max(0,(Number(doc.total)||0)-manual):null);
+      const sorted=autos.slice().sort((a,b)=>{
+        const da=want===null?0:Math.abs((Number(a.amount)||0)-want), db=want===null?0:Math.abs((Number(b.amount)||0)-want);
+        return da-db || _scSeqOf(autoDef[1],a.id)-_scSeqOf(autoDef[1],b.id) || String(a.id).localeCompare(String(b.id));
+      });
+      sorted.slice(1).forEach(p=>out.push({coll:autoDef[1],rec:p}));
+    }
+  }
+  return out;
+}
+function _scMobSum(doc){
+  try{ if(typeof isMobileBiz==='function' && !isMobileBiz()) return 0; }catch(e){}
+  return (Number(doc.mobCommission)||0)+(Number(doc.mobDiscount)||0);
+}
+// إجمالي مدين القيد المتوقع من مستنده (null = القيد مينفعش يوجد أصلًا)
+function _scJournalExpected(coll,doc){
+  const total=Number(doc.total)||0;
+  switch(coll){
+    case 'invoices': return [['invoice',total+_scMobSum(doc)]];
+    case 'purchases': return [['purchase',total]];
+    case 'returns': return [['return',total+_scMobSum(doc)],['returnRefund',doc.cashRefund?total:null]];
+    case 'purchaseReturns': return [['purReturn',total],['purReturnRefund',doc.cashRefund?total:null]]; // الإجمالي شامل الضريبة أصلًا، ومدين القيد = الإجمالي
+    case 'payments': return (Number(doc.amount)||0)>=(Number(doc.discount)||0)?[['payment',(Number(doc.amount)||0)+_scMobSum(doc)]]:[];
+    case 'supplierPayments': return [['supplierPayment',Number(doc.amount)||0]];
+    case 'expenses': return [['expense',Number(doc.amount)||0]];
+    default: return [];
+  }
+}
+// رصيد مرتجع غير نقدي منسوب لمستند (نفس حساب محرك الحفظ): بيقلل التحصيل التلقائي المتوقع للكاش
+function _scDocRetCredit(coll,docId){
+  let credit=0;
+  const rets=coll==='invoices'?returns:purchaseReturns;
+  const key=coll==='invoices'?'invoiceId':'purchaseId', keys=coll==='invoices'?'invoiceIds':'purchaseIds';
+  rets.filter(r=>!r.cashRefund&&(r[key]===docId||(Array.isArray(r[keys])&&r[keys].includes(docId)))).forEach(r=>{
+    const rNet=(r.lines||[]).reduce((sm,l)=>sm+(Number(l.qty)||0)*(Number(l.price)||0),0);
+    const ratio=rNet>0?(Number(r.total)||0)/rNet:1;
+    let allocVal=0,hasAlloc=false;
+    (r.lines||[]).forEach(l=>{ (l.alloc||[]).forEach(a=>{ if(a[key]!==docId) return; hasAlloc=true;
+      const lq=coll==='invoices'?lineMainQty(l):(Number(l.qty)||0);
+      if(lq>0) allocVal+=((Number(a.qty)||0)/lq)*(Number(l.qty)||0)*(Number(l.price)||0); }); });
+    if(hasAlloc) credit+=allocVal*ratio;
+    else if(r[key]===docId) credit+=Number(r.total)||0;
+    else credit+=(Number(r.total)||0)/Math.max(1,(r[keys]||[]).length);
+  });
+  return credit;
+}
+let __scSweptOnce=false;
+// متاح كل دفعة صلاحية لصنف من الحركات الحالية (الوارد − الصادر، بلا عمولة موبايل).
+// الدفعة السالبة بتظهر هنا بقيمتها السالبة، على عكس stockBatches اللي بتخفيها.
+function _scBatchAvail(pid){
+  const avail=new Map();
+  movements.forEach(m=>{
+    if(!m || m.productId!==pid || m.mobCommFor) return;
+    const k=(m.expiry==='—'?'':(m.expiry||''));
+    avail.set(k,(avail.get(k)||0)+(m.type==='in'?(Number(m.qty)||0):-(Number(m.qty)||0)));
+  });
+  return avail;
+}
+function _scExpiryTracked(){ try{ return !!fieldsCfg().expiry; }catch(e){ return true; } }
+// إعادة توزيع حركة صادرة دفعتها سالبة على دفعات متاحة FEFO، بنفس إجمالي
+// الحركة بالضبط: الدفعة اتستهلكت في النص بعملية تانية (بيع آخر/حذف×تعديل/
+// استعادة حزمة/تالف أو تسوية جرد من جهاز تاني)، فالكمية الزيادة عن متاحها لازم
+// تيجي من دفعة تانية موجودة فعلًا، وإلا الدفعة تفضل سالبة وتقارير الصلاحية/
+// التنبيهات تغلط رغم صحة الإجمالي. المرشحون: حركة مستند (فاتورة/مردود مشتريات/
+// مدخلات تصنيع) أبها موجود، وحركة يدوية بلا أي مستند أب (تالف/تسوية جرد/صادر
+// يدوي من فورم حركة المخزن) — دي بلا أب أصلًا فمفيش تخمين، وسببها وتاريخها
+// وملاحظتها بيتنقلوا مع الجزء المنقول فقيودها (تالف على الأرباح/تسوية على حقوق
+// الملكية) تفضل بنفس الإجمالي. حركة بأب غايب لا تُلمس (كنس محافظ).
+// ما دام إجمالي الصنف مغطى مفيش دفعة سالبة بعدها؛ ولو الإجمالي نفسه سالب، السالب
+// بيتركز في دفعة واحدة بمقدار العجز الكلي بس. ترتيب المرشحين حتمي (تاريخ المستند
+// أو الحركة اليدوية الأحدث ثم معرّف الحركة) عشان جهازين يوصلوا لنفس التوزيع من
+// نفس البيانات.
+function _scRebalanceNegativeBatches(onlyColl,onlyDocId){
+  if(!_scExpiryTracked()) return 0;
+  const r6=n=>Math.round(n*1e6)/1e6;
+  const norm=e=>e==='—'?'':(e||'');
+  const parents={invoiceId:['invoices',invoices],purchaseReturnId:['purchaseReturns',purchaseReturns],productionId:['productions',productions]};
+  const orphan=x=>!x.invoiceId && !x.purchaseReturnId && !x.productionId && !x.purchaseId && !x.returnId && !x.transferId;
+  const availCache=new Map();
+  const availOf=pid=>{ if(!availCache.has(pid)) availCache.set(pid,_scBatchAvail(pid)); return availCache.get(pid); };
+  const cands=[];
+  movements.forEach(m=>{
+    if(!m || m.type!=='out' || m.mobCommFor || !(Number(m.qty)>0)) return;
+    for(const key in parents){
+      if(!m[key]) continue;
+      const [coll,arr]=parents[key];
+      if(onlyColl && (coll!==onlyColl || m[key]!==onlyDocId)) return;
+      const doc=arr.find(d=>d && d.id===m[key]);
+      if(!doc) return; // أب غايب: الكنس المحافظ مبيخمنش
+      if((availOf(m.productId).get(norm(m.expiry))||0)<-1e-6)
+        cands.push({m,key,coll,docDate:String(doc.date||'')});
+      return;
+    }
+    // يدوية بلا أب: مرشحة في الكنس العام بس (استعادة مستند معين مبتلمسش غيره)
+    if(!onlyColl && orphan(m) && (availOf(m.productId).get(norm(m.expiry))||0)<-1e-6)
+      cands.push({m,key:null,coll:null,docDate:String(m.date||'')});
+  });
+  cands.sort((a,b)=>b.docDate.localeCompare(a.docDate)||String(a.m.id).localeCompare(String(b.m.id)));
+  let changed=0;
+  cands.forEach(({m,key})=>{
+    if(!movements.includes(m) || !(Number(m.qty)>0)) return;
+    const avail=availOf(m.productId), src=norm(m.expiry);
+    let excess=r6(Math.min(Number(m.qty)||0,-(avail.get(src)||0)));
+    if(!(excess>1e-6)) return;
+    const targets=[...avail.entries()].filter(([e,v])=>e!==src && v>1e-6)
+      .sort((a,b)=>(a[0]==='')-(b[0]==='')||a[0].localeCompare(b[0]));
+    let moved=0;
+    targets.forEach(([exp,v])=>{
+      if(excess-moved<=1e-6) return;
+      const take=r6(Math.min(v,excess-moved));
+      if(!(take>1e-6)) return;
+      // الدمج في حركة موجودة بنفس الهوية بس: نفس المستند، أو يدوية بنفس
+      // التاريخ والملاحظة والسبب (تالف مبيندمجش في تسوية ولا العكس)
+      const same=movements.find(x=>x && x!==m && x.productId===m.productId
+        && x.type==='out' && !x.mobCommFor && norm(x.expiry)===exp
+        && (key ? x[key]===m[key]
+                : orphan(x) && String(x.date||'')===String(m.date||'')
+                  && String(x.note||'')===String(m.note||'') && String(x.reason||'')===String(m.reason||'')));
+      if(same) same.qty=r6((Number(same.qty)||0)+take);
+      else movements.push(Object.assign({},m,{id:uid(),qty:take,expiry:exp}));
+      avail.set(exp,r6(v-take)); moved=r6(moved+take);
+    });
+    if(!(moved>1e-6)) return;
+    m.qty=r6((Number(m.qty)||0)-moved);
+    avail.set(src,r6((avail.get(src)||0)+moved));
+    changed++;
+    if(m.qty<=1e-6){
+      const fp=(__scState && __scState.fp.movements||{})[m.id];
+      if(fp===undefined){ const i=movements.indexOf(m); if(i>=0) movements.splice(i,1); }
+      else _scKillRecord('movements',m);
+    }
+  });
+  return changed;
+}
+// توزيع عجز حركة مستند على دفعات الصلاحية: الصادر المحدد صراحة في سطر المستند
+// بعجز صلاحيته أولًا لكن بسقف متاح دفعتها الحالي (الدفعة ممكن تكون اتستهلكت في
+// النص بعملية تانية، فالنصيب الصريح الزيادة عن متاحها بيروح FEFO على دفعات
+// متاحة بدل ما يعمل دفعة سالبة)، والباقي FEFO على المتاح الحالي بعد خصم المخطط
+// أصلًا في نفس التوزيع (نفس resolveOutBatches بتاعة الحفظ من غير إعادة أخذ دفعة
+// اتخططت)، والوارد (شراء/مرتجع) بصلاحية سطره نفسه من غير سقف لأنه بيضيف للدفعة.
+function _scDeficitAlloc(coll,doc,pid,type,items,deficit){
+  const r6=n=>Math.round(n*1e6)/1e6;
+  const norm=e=>e==='—'?'':(e||'');
+  const desired=new Map();
+  const addLine=(exp,qty,explicit)=>{ qty=Number(qty)||0; if(!(qty>0)||!explicit) return;
+    const k=norm(exp); desired.set(k,(desired.get(k)||0)+qty); };
+  const lines=(Array.isArray(doc.lines)?doc.lines:[]).filter(l=>l&&l.productId===pid);
+  if(coll==='invoices') lines.forEach(l=>addLine(l.expiry,lineMainQty(l)+lineMainBonus(l),!!l.expiry));
+  else if(coll==='purchases') lines.forEach(l=>addLine(l.expiry,(Number(l.qty)||0)+(Number(l.bonus)||0),!!l.expiry));
+  else if(coll==='returns') lines.forEach(l=>addLine(l.expiry,lineMainQty(l),!!l.expiry));
+  else if(coll==='purchaseReturns') lines.forEach(l=>addLine(l.expiry,Number(l.qty)||0,!!l.expiry));
+  const existing=new Map();
+  items.forEach(m=>{ const k=norm(m.expiry); existing.set(k,(existing.get(k)||0)+(Number(m.qty)||0)); });
+  const alloc=[]; let remaining=r6(deficit);
+  const planned=new Map();
+  const pushAlloc=(exp,qty)=>{ qty=r6(Math.min(Number(qty)||0,remaining));
+    if(qty>1e-6){ alloc.push({expiry:norm(exp),qty}); planned.set(norm(exp),r6((planned.get(norm(exp))||0)+qty)); remaining=r6(remaining-qty); } };
+  const cappedOut=type==='out' && _scExpiryTracked();
+  const avail=cappedOut?_scBatchAvail(pid):null;
+  [...desired.keys()].sort().forEach(exp=>{
+    let share=(desired.get(exp)||0)-(existing.get(exp)||0);
+    if(cappedOut) share=Math.min(share,Math.max(0,(avail.get(exp)||0)-(planned.get(exp)||0)));
+    pushAlloc(exp,share);
+  });
+  if(remaining>1e-6 && type==='out'){
+    if(cappedOut){
+      [...avail.entries()].sort((a,b)=>(a[0]==='')-(b[0]==='')||a[0].localeCompare(b[0]))
+        .forEach(([exp,v])=>pushAlloc(exp,v-(planned.get(exp)||0)));
+    }else{
+      let fefo=[]; try{ fefo=resolveOutBatches(pid,'',remaining)||[]; }catch(e){}
+      fefo.forEach(b=>pushAlloc(b.expiry,b.qty));
+    }
+  }
+  if(remaining>1e-6){
+    // وارد بلا صلاحية سطر (ناتج تصنيع/سطر بلا تاريخ) أو صادر إجماليه مش مغطى:
+    // صلاحية الحركة الموجودة الوحيدة أو السطر الوحيد أو بلا تاريخ، زي السلوك القديم.
+    const itemExps=[...new Set(items.map(m=>norm(m.expiry)))];
+    const lineExps=[...new Set(lines.map(l=>norm(l.expiry)))];
+    pushAlloc(itemExps.length===1?itemExps[0]:(lineExps.length===1?lineExps[0]:''),remaining);
+  }
+  const merged=new Map();
+  alloc.forEach(a=>merged.set(a.expiry,r6((merged.get(a.expiry)||0)+a.qty)));
+  return [...merged.entries()].map(([expiry,qty])=>({expiry,qty}));
+}
+function _scSweepDerived(){
+  if(!__scState) return 0;
+  let removed=0;
+  const idSet=coll=>new Set((_scGetColl(coll)||[]).filter(r=>r&&r.id).map(r=>r.id));
+  const parents={}; ['invoices','purchases','returns','purchaseReturns','productions','subTransfers','checksPayable','checksReceivable'].forEach(c=>parents[c]=idSet(c));
+  // يتامى: الأب غايب ومحذوف معروفًا (علامة حذف وصلت/اتسجلت) — الغياب لوحده مش دليل
+  movements.slice().forEach(m=>{
+    if(!m) return;
+    for(const [pc,,key] of _SC_CHILD_DEFS.filter(d=>d[1]==='movements')){
+      const pid=m[key];
+      if(pid && !parents[pc].has(pid) && _scParentDeleted(pc,pid)){ removed+=_scKillRecord('movements',m); return; }
+    }
+    if(m.mobCommFor && !['invoices','purchases','returns','purchaseReturns'].some(pc=>parents[pc].has(m.mobCommFor))
+      && ['invoices','purchases','returns','purchaseReturns'].some(pc=>_scParentDeleted(pc,m.mobCommFor)))
+      removed+=_scKillRecord('movements',m);
+  });
+  [['payments','invoices','invoiceId'],['supplierPayments','purchases','purchaseId']].forEach(([coll,pc,key])=>{
+    _scGetColl(coll).slice().forEach(p=>{
+      if(!p || !p[key] || parents[pc].has(p[key]) || !_scParentDeleted(pc,p[key])) return;
+      if(p.isCashAuto||p.isDownPaymentAuto) removed+=_scKillRecord(coll,p);
+      else { delete p[key]; removed++; }   // تحصيل يدوي حقيقي: فك الربط بس زي حذف المستند من الواجهة
+    });
+  });
+  [['payments'],['supplierPayments']].forEach(([coll])=>{
+    _scGetColl(coll).slice().forEach(p=>{
+      if(!p || !p.isCheckAuto || !p.checkId) return;
+      if(parents.checksPayable.has(p.checkId)||parents.checksReceivable.has(p.checkId)) return;
+      if(_scParentDeleted('checksPayable',p.checkId)||_scParentDeleted('checksReceivable',p.checkId)) removed+=_scKillRecord(coll,p);
+    });
+  });
+  expenses.slice().forEach(e=>{
+    if(e && e.productionId && !parents.productions.has(e.productionId) && _scParentDeleted('productions',e.productionId))
+      removed+=_scKillRecord('expenses',e);
+  });
+  // تكرار أولاد + قيد لا يطابق مستنده (فساد وصل من نسخة قديمة أو قديم أصلًا)
+  ['invoices','purchases','returns','purchaseReturns','productions','subTransfers','checksPayable','checksReceivable'].forEach(coll=>{
+    _scGetColl(coll).slice().forEach(doc=>{
+      if(!doc||!doc.id) return;
+      _scExcessChildren(coll,doc).forEach(x=>{ removed+=_scKillRecord(x.coll,x.rec); });
+    });
+  });
+  ['invoices','purchases','returns','purchaseReturns','payments','supplierPayments','expenses'].forEach(coll=>{
+    _scGetColl(coll).slice().forEach(doc=>{
+      if(!doc||!doc.id) return;
+      _scJournalExpected(coll,doc).forEach(([sourceType,want])=>{
+        const js=journalEntries.filter(j=>j && j.sourceType===sourceType && j.sourceId===doc.id);
+        if(!js.length) return;
+        const debit=j=>(j.lines||[]).reduce((s,l)=>s+(Number(l.debit)||0),0);
+        const good=want===null?null:js.find(j=>Math.abs(debit(j)-want)<=0.01);
+        js.forEach(j=>{ if(j!==good) removed+=_scKillRecord('journalEntries',j); });
+      });
+    });
+  });
+  // عجز أولاد بدليل دقيق: استعادة تعارض من جهاز نسخة قديمة بعد ما كنس البناء حذف أولاد
+  // نسخته بترجّع المستند أكبر من أولاده (فاتورة 15/1,500 بحركة 10 وتحصيل 1,000)، أو بلا
+  // أولاد أصلًا (حذف×تعديل بعد كنس اليتامى). المتوقع من سطور المستند نفسه للحركة، وللكاش
+  // الإجمالي − اليدوي المربوط − رصيد المرتجع (نفس صيغة محرك الحفظ عند التحويل لكاش).
+  // اليدوي ما بيتلمسش أبدًا، والتلقائي الواحد بيُستكمل في مكانه (لا تحصيل تانٍ يكنسه
+  // كنس التكرار في الدورة الجاية)، وقيده يتشال عشان إعادة الترحيل تبنيه بالمبلغ الصح.
+  // مستند آجل: الدفعة الأولى مش مسجلة على المستند، فمفيش دليل دقيق لاستكمالها — لا اختراع.
+  ['invoices','purchases','returns','purchaseReturns','productions'].forEach(coll=>{
+    const movDef=_SC_CHILD_DEFS.find(d=>d[0]===coll && d[1]==='movements');
+    _scGetColl(coll).slice().forEach(doc=>{
+      if(!doc||!doc.id) return;
+      if(movDef){
+        _scExpectedMovements(coll,doc).forEach((expected,k)=>{
+          const [pid,type]=k.split('\u0000');
+          const prod=stock.find(x=>x.id===pid);
+          if(!prod||prod.isService) return; // خدمة/صنف محذوف: مفيش حركة مخزون مشروعة أصلًا
+          const items=movements.filter(m=>m && m[movDef[2]]===doc.id && !m.mobCommFor && m.productId===pid && m.type===type);
+          if(items.length>90) return; // أولاد أكتر من دفعة مزامنة: ممكن لسه بيوصل على دفعات
+          const actual=items.reduce((sm,m)=>sm+(Number(m.qty)||0),0);
+          const deficit=Math.round((expected-actual)*1e6)/1e6;
+          if(!(deficit>1e-6)) return;
+          const note={invoices:'ف.مبيعات #'+docNo(doc),purchases:'ف.مشتريات #'+docNo(doc),
+            returns:'مردود مبيعات #'+docNo(doc),purchaseReturns:'مردود مشتريات #'+docNo(doc),
+            productions:'عملية تصنيع'}[coll];
+          // العجز بيتوزع على دفعات الصلاحية (FEFO/المحدد صراحة/صلاحية سطر الوارد)
+          // بحركة منفصلة لكل دفعة، ونصيب دفعة موجودة أصلًا بيُستكمل في حركتها.
+          _scDeficitAlloc(coll,doc,pid,type,items,deficit).forEach(a=>{
+            const same=items.find(m=>(m.expiry==='—'?'':(m.expiry||''))===a.expiry);
+            if(same) same.qty=Math.round(((Number(same.qty)||0)+a.qty)*1e6)/1e6;
+            else movements.push({id:uid(),productId:pid,type,qty:a.qty,date:doc.date||businessDate(),note,
+              [movDef[2]]:doc.id,expiry:a.expiry});
+          });
+          removed++;
+        });
+      }
+      if((coll==='invoices'||coll==='purchases') && doc.isCash){
+        const payColl=coll==='invoices'?'payments':'supplierPayments';
+        const key=coll==='invoices'?'invoiceId':'purchaseId';
+        const arr=_scGetColl(payColl);
+        const manual=arr.filter(p=>p && p[key]===doc.id && !p.isCashAuto && !p.isDownPaymentAuto)
+          .reduce((sm,p)=>sm+(Number(p.amount)||0),0);
+        const want=Math.max(0,_round2((Number(doc.total)||0)-manual-_scDocRetCredit(coll,doc.id)));
+        const autos=arr.filter(p=>p && p[key]===doc.id && p.isCashAuto);
+        const actual=autos.reduce((sm,p)=>sm+(Number(p.amount)||0),0);
+        if(want-actual>0.01){
+          if(autos.length===1){
+            autos[0].amount=want;
+            journalEntries.filter(j=>j && j.sourceId===autos[0].id && !_scIsDerived('journalEntries',j))
+              .forEach(j=>{ removed+=_scKillRecord('journalEntries',j); });
+          }else if(autos.length===0){
+            const rec={id:uid(),[key]:doc.id,amount:want,date:doc.date||businessDate(),
+              note:(coll==='invoices'?'فاتورة كاش #':'فاتورة مشتريات كاش #')+docNo(doc),
+              isCashAuto:true,createdAt:doc.createdAt||new Date().toISOString()};
+            if(coll==='invoices'){ rec.clientId=doc.clientId; if(doc.createdBy) rec.createdBy=doc.createdBy; }
+            else rec.supplierId=doc.supplierId;
+            arr.push(rec);
+          }
+          removed++;
+        }
+      }
+    });
+  });
+  // دفعة سالبة وصلت جاهزة (استعادة من جهاز قديم/حركة موجودة أصلًا فوق متاح دفعتها
+  // والإجمالي مغطى، أو تالف/تسوية يدوية من جهاز تاني): إعادة توزيع حركتها على
+  // دفعات متاحة قبل الرفع، فالسالب مينتشرش للجهاز التاني. بعد العجز عشان
+  // المستكمل نفسه يتراجع بنفس القاعدة.
+  try{ removed+=_scRebalanceNegativeBatches(); }catch(e){}
+  if(removed) _scLog('كنس أولاد مشتقة يتيمة/مكررة/عجز: '+removed+' سجل اتشال أو اتستكمل وهيتزامن');
+  return removed;
+}
+function _scClearFp(coll,id){
+  if(__scState && __scState.fp[coll]) delete __scState.fp[coll][id];
+  if(deletedIds && Array.isArray(deletedIds[coll])) deletedIds[coll]=deletedIds[coll].filter(x=>x!==id);
+}
+function _scJournalBackfills(){
+  try{ if(typeof cleanupOrphanJournals==='function') cleanupOrphanJournals(); }catch(e){}
+  try{ if(typeof _backfillCoreJournals==='function') _backfillCoreJournals(); }catch(e){}
+  try{ if(typeof backfillReturnJournals==='function') backfillReturnJournals(); }catch(e){}
+  try{ if(typeof backfillOpeningBalanceJournals==='function') backfillOpeningBalanceJournals(); }catch(e){}
+  try{ if(typeof backfillBankJournals==='function') backfillBankJournals(); }catch(e){}
+  try{ if(typeof backfillWalletJournals==='function') backfillWalletJournals(); }catch(e){}
+  try{ if(typeof backfillSubCashJournals==='function') backfillSubCashJournals(); }catch(e){}
+  try{ if(typeof backfillSubTransferJournals==='function') backfillSubTransferJournals(); }catch(e){}
+  try{ if(typeof backfillCheckJournals==='function') backfillCheckJournals(); }catch(e){}
+  try{ if(typeof reconcileCogsJournals==='function') reconcileCogsJournals(); }catch(e){}
+  try{ if(typeof reconcileCheckNoteJournals==='function') reconcileCheckNoteJournals(); }catch(e){}
+}
+// «استعادة نسختي» كاملة: الأب وأولاده وقيده معًا، وأولاد النسخة الحالية يتشالوا
+// بحذف متزامن. تعارض قديم من غير حزمة (اتعمل بنسخة قبل الإصلاح): بنحتفظ من
+// الأولاد الحاليين بالمجموعة المطابقة لنسختي ونعيد ترحيل القيد منها.
+function _scRestoreConflict(c){
+  const arr=_scGetColl(c.coll); if(!Array.isArray(arr)) return false;
+  if(c.kind==='deleted_local'){
+    _scDerivedChildren(c.coll,c.id,true).forEach(x=>_scKillRecord(x.coll,x.rec));
+    const i=arr.findIndex(x=>x&&x.id===c.id); if(i>=0) arr.splice(i,1);
+    try{ recordDeletion(c.coll,c.id); }catch(e){}
+    _scJournalBackfills();
+    return true;
+  }
+  const rec=JSON.parse(JSON.stringify(c.local));
+  const bundle=Array.isArray(c.bundle)?c.bundle:null;
+  if(bundle && bundle.length){
+    _scDerivedChildren(c.coll,c.id,true).forEach(x=>_scKillRecord(x.coll,x.rec));
+  }else{
+    _scExcessChildren(c.coll,rec).forEach(x=>_scKillRecord(x.coll,x.rec));
+    if(_SC_JOURNAL_BACKFILL_COLLS.includes(c.coll))
+      journalEntries.filter(j=>j && j.sourceId===c.id && !_scIsDerived('journalEntries',j))
+        .forEach(j=>_scKillRecord('journalEntries',j));
+  }
+  const i=arr.findIndex(x=>x&&x.id===rec.id);
+  if(i>=0) arr[i]=rec; else arr.push(rec);
+  _scClearFp(c.coll,rec.id);
+  if(bundle) bundle.forEach(b=>{
+    const barr=_scGetColl(b.coll); if(!Array.isArray(barr)) return;
+    const brec=JSON.parse(JSON.stringify(b.rec));
+    const bi=barr.findIndex(x=>x&&x.id===brec.id);
+    if(bi>=0) barr[bi]=brec; else barr.push(brec);
+    _scClearFp(b.coll,brec.id);
+  });
+  // كنس العجز داخل الاستعادة نفسها: تعارض قديم بلا حزمة على جهاز البناء نفسه،
+  // بعد ما أول كنس في الجلسة شال أولاد النسخة الخاسرة، الاستعادة بترجّع المستند
+  // أكبر من أولاده الباقيين (15/1,500 بحركة 10 وتحصيل 1,000) أو بلا أولاد
+  // (حذف×تعديل 7/700) — وكنس الدمج مش هيشتغل تاني في نفس الجلسة لو مفيش لمس
+  // جديد، فالعجز كان بيبقى وينتشر. الكنس هنا بيستكمل الأولاد فورًا على أي
+  // جهاز/نسخة وبلا إعادة فتح، وبصمات المستكمل بتخليه يترفع في دورة الاستعادة.
+  // حركة المستند المستعاد نفسها ممكن تكون من دفعة اتستهلكت في النص (حزمة فيها
+  // حركة 15 من دفعة بقت 0): إعادة توزيعها على متاح الدفعات FEFO قبل كنس العجز،
+  // بإجمالي حركة/تحصيل/مخزون ثابت، فمفيش دفعة سالبة تنتشر بعد الاستعادة.
+  try{ _scRebalanceNegativeBatches(c.coll,rec.id); }catch(e){}
+  try{ _scSweepDerived(); __scSweptOnce=true; }catch(e){}
+  _scJournalBackfills();
+  return true;
 }
 function _scBrakeCheck(plan){
   const n={}; plan.replaces.concat(plan.removes).forEach(x=>{ n[x.coll]=(n[x.coll]||0)+1; });
@@ -5618,6 +6188,16 @@ function _scExecute(plan){
   }
   plan.marks.forEach(m=>_scMarkSynced(m.coll,m.id,m.hash,m.seq));
   plan.rebases.forEach(m=>{ if(__scState.base) (__scState.base[m.coll]=__scState.base[m.coll]||{})[m.id]=Number(m.seq)||0; });
+  // حجر أولاد النسخة الخاسرة: يتشالوا من البيانات قبل أي رفع ويعيشوا في سجل
+  // التعارض بس لحد ما المستخدم يختار الاستعادة أو التجاهل. اللي نسخة الخادم منه
+  // وصلت في الدمج ده (نفس المعرّف، زي القيد) مبيتلمسش. من غير علامة حذف:
+  // دول عمرهم ما وصلوا الخادم، أو نسخته الكاسبة موجودة أصلًا.
+  const _landed=new Set(plan.adds.concat(plan.replaces).map(x=>x.coll+'\u0000'+x.rec.id));
+  plan.conflicts.forEach(c=>(c.bundle||[]).forEach(b=>{
+    if(_landed.has(b.coll+'\u0000'+b.rec.id)) return;
+    const barr=_scGetColl(b.coll); if(!Array.isArray(barr)) return;
+    const bi=barr.findIndex(x=>x&&x.id===b.rec.id); if(bi>=0) barr.splice(bi,1);
+  }));
   plan.conflicts.forEach(c=>__scConflicts.push(c));
 }
 // تحديث الشاشة بعد الدمج: مبنحدّثهاش وإنت بتكتب في خانة (فاتورة، دفعة...)، عشان ميمسحش اللي كتبته. بنأجّل لحد ما تخلّص.
@@ -5638,27 +6218,21 @@ async function _scApplyChanges(changes,seq,opts){
     plan=_scPlan(changes);   // البيانات ممكن اتغيّرت وإحنا بنعمل النسخة
   }
   _scExecute(plan);
-  if(touches) __scLastActive=Date.now();
-  if(touches){   // البيانات الأساسية اتغيّرت: نعيد حساب القيود المحسوبة (تكلفة المبيعات وأخواتها) على الجهاز ده، زي ما البرنامج بيعمل بعد أي حفظ
+  // كنس يتيم/تكرار وصل من نسخة قديمة (أو فساد قديم أصلًا: أول دمج بعد الإقلاع).
+  // بيحصل قبل الرفع في نفس الدورة، فحذف المكنوس بيترفع وينتشر للجهاز التاني.
+  let swept=0;
+  try{ if(touches||!__scSweptOnce) swept=_scSweepDerived(); __scSweptOnce=true; }catch(e){}
+  if(touches||swept) __scLastActive=Date.now();
+  if(touches||swept){   // البيانات الأساسية اتغيّرت: نعيد حساب القيود المحسوبة (تكلفة المبيعات وأخواتها) على الجهاز ده، زي ما البرنامج بيعمل بعد أي حفظ
     // حذف عن بُعد في نفس الجلسة: القيود اليتيمة (تكلفة/قيد مستند محذوف) لازم تتشال دلوقتي مش عند إعادة الفتح،
     // والقيود الناقصة لمستندات وصلت من غير قيودها (حزمة اتقسمت) تترحّل من المستند نفسه.
-    try{ if(typeof cleanupOrphanJournals==='function') cleanupOrphanJournals(); }catch(e){}
-    try{ if(typeof _backfillCoreJournals==='function') _backfillCoreJournals(); }catch(e){}
-    try{ if(typeof backfillReturnJournals==='function') backfillReturnJournals(); }catch(e){}
-    try{ if(typeof backfillOpeningBalanceJournals==='function') backfillOpeningBalanceJournals(); }catch(e){}
-    try{ if(typeof backfillBankJournals==='function') backfillBankJournals(); }catch(e){}
-    try{ if(typeof backfillWalletJournals==='function') backfillWalletJournals(); }catch(e){}
-    try{ if(typeof backfillSubCashJournals==='function') backfillSubCashJournals(); }catch(e){}
-    try{ if(typeof backfillSubTransferJournals==='function') backfillSubTransferJournals(); }catch(e){}
-    try{ if(typeof backfillCheckJournals==='function') backfillCheckJournals(); }catch(e){}
-    try{ if(typeof reconcileCogsJournals==='function') reconcileCogsJournals(); }catch(e){}
-    try{ if(typeof reconcileCheckNoteJournals==='function') reconcileCheckNoteJournals(); }catch(e){}
+    _scJournalBackfills();
     try{ renderCompanyBar(); renderTabsBar(); }catch(e){}
   }
   if(Number.isInteger(seq) && seq>(__scState.since||0)) __scState.since=seq;
-  if(touches){ try{ save(); }catch(e){} _scSafeRender(); }
+  if(touches||swept){ try{ save(); }catch(e){} _scSafeRender(); }
   await _scSaveState(); await _scSaveConflicts();
-  return {applied:{adds:plan.adds.length,replaces:plan.replaces.length,removes:plan.removes.length},conflicts:plan.conflicts.length,bad:plan.bad};
+  return {applied:{adds:plan.adds.length,replaces:plan.replaces.length,removes:plan.removes.length},conflicts:plan.conflicts.length,bad:plan.bad,swept};
 }
 
 // ---------- الرفع ----------
@@ -6065,10 +6639,8 @@ async function _scUi(act,arg){
     if(act==='drop'){ __scConflicts.splice(arg,1); await _scSaveConflicts(); return _scRenderPanel(); }
     if(act==='restore'){
       const c=__scConflicts[arg]; if(!c||!c.local) return;
-      if(c.kind==='deleted_local'){   // نسختك كانت الحذف: بنحذف السجل تاني وهيترفع حذفه
-        const arr0=_scGetColl(c.coll);
-        if(c.coll!=='settings' && Array.isArray(arr0)){ const i0=arr0.findIndex(x=>x&&x.id===c.id); if(i0>=0) arr0.splice(i0,1); }
-        recordDeletion(c.coll,c.id);
+      if(c.kind==='deleted_local'){   // نسختك كانت الحذف: بنحذف السجل وأولاده تاني وهيترفع حذفهم
+        if(c.coll!=='settings') _scRestoreConflict(c);
         __scConflicts.splice(arg,1); await _scSaveConflicts(); await _scSaveState(); try{ save(); }catch(e){} try{ render(); }catch(e){}
         __scUiMsg='✅ اتحذف تاني وهيتزامن حذفه مع باقي الأجهزة'; _scRenderPanel(); _scCycle('manual'); return;
       }
@@ -6079,11 +6651,9 @@ async function _scUi(act,arg){
         __scSettingsForce=true;   // استعادة صريحة من المستخدم: تعدّي أي حجر/حراسة لمحاولة واحدة
         __scUiMsg='✅ اتعادت إعداداتك وهتتزامن مع باقي الأجهزة'; _scRenderPanel(); _scCycle('manual'); return;
       }
-      const arr=_scGetColl(c.coll); if(!Array.isArray(arr)) return;
-      const rec=JSON.parse(JSON.stringify(c.local)); const i=arr.findIndex(x=>x&&x.id===rec.id);
-      if(i>=0) arr[i]=rec; else arr.push(rec);               // بترجع نسختك المحلية، ونصفّر بصمتها عشان تتبعت فعلًا كتعديل جديد
-      if(__scState && __scState.fp && __scState.fp[c.coll]) delete __scState.fp[c.coll][rec.id];
-      if(deletedIds && Array.isArray(deletedIds[c.coll])) deletedIds[c.coll]=deletedIds[c.coll].filter(x=>x!==rec.id);
+      // بترجع نسختك المحلية كاملة بأولادها وقيودها (حزمة التعارض)، وبصماتهم
+      // بتتصفّر عشان يتبعتوا فعلًا كتعديل جديد، وأولاد النسخة الحالية بيتحذفوا متزامنين
+      if(!_scRestoreConflict(c)) return;
       __scConflicts.splice(arg,1); await _scSaveConflicts(); await _scSaveState(); try{ save(); }catch(e){} try{ render(); }catch(e){}
       __scUiMsg='✅ اتعادت نسختك وهتتزامن مع باقي الأجهزة'; _scRenderPanel(); _scCycle('manual'); return;
     }
@@ -6378,6 +6948,10 @@ function _normalizeSaleUnitLine(l){
   return o;
 }
 function lineMainQty(l){ return (Number(l.qty)||0)/lineUnitFactor(l); }
+// سماحية كمية بالوحدة الأساسية: بيع التجزئة بمعامل لا يقسم بالتساوي (3/6) كان بيقرّب كل حركة
+// لـ6 خانات فيتراكم خطأ لحد ~2e-6 ويمنع بيع آخر شريط. السماحية دي بتغطي الخطأ التاريخي المتراكم
+// في حركات قديمة مقربة، وهي أصغر بكتير من أي وحدة بيع حقيقية فلا تفتح بيعًا فوق الرصيد فعليًا.
+const _QTY_EPS=0.00001;
 function lineMainBonus(l){ return (Number(l.bonus)||0)/lineUnitFactor(l); }
 // ===== الرقم الدفتري (اختياري): رقم الفاتورة/السند في الدفتر الورقي — لمراجعة الورقي بالبرنامج =====
 // لو فاضي مفيش أي أثر على أي شاشة أو مستند، ويفضل الرقم المتسلسل بتاع البرنامج هو الظاهر لوحده.
@@ -6410,7 +6984,7 @@ const stockBatches=(pid)=>{
     if(!batches[key]) batches[key]=0;
     batches[key]+=m.type==='in'?m.qty:-m.qty;
   });
-  return Object.entries(batches).filter(([k,v])=>v>0).sort((a,b)=>a[0].localeCompare(b[0]));
+  return Object.entries(batches).filter(([k,v])=>v>1e-9).sort((a,b)=>a[0].localeCompare(b[0]));
 };
 function stockBatchesForForm(pid, opts){
   opts=opts||{};
@@ -6449,7 +7023,7 @@ function buildStockIndexes(){
   });
   return {
     qty:(pid)=>qty[pid]||0,
-    batches:(pid)=>Object.entries(batchesByProduct[pid]||{}).filter(([k,v])=>v>0).sort((a,b)=>a[0].localeCompare(b[0])),
+    batches:(pid)=>Object.entries(batchesByProduct[pid]||{}).filter(([k,v])=>v>1e-9).sort((a,b)=>a[0].localeCompare(b[0])),
     rawBatches:(pid)=>batchesByProduct[pid]||null
   };
 }
@@ -6552,8 +7126,17 @@ function _getFormStockCache(){
 // ولما النشاط أصلًا مش بيتابع صلاحيات (fieldsCfg().expiry=false). بترجع مصفوفة [{expiry,qty}] ممكن
 // تبقى أكتر من عنصر لو الكمية المطلوبة عدّت تشغيلة واحدة.
 function resolveOutBatches(productId, chosenExpiry, qtyNeeded){
-  if(chosenExpiry) return [{expiry:chosenExpiry, qty:qtyNeeded}];
-  if(!fieldsCfg().expiry) return [{expiry:'', qty:qtyNeeded}];
+  if(chosenExpiry){
+    // آخر شريط على دفعة مقربة تاريخيًا: لو المطلوب أكبر من المتاح بفرق تقريب بس، اخصم المتاح بالظبط عشان الرصيد يصفّر
+    const _av=(stockBatches(productId).find(([e])=>e===chosenExpiry)||[])[1];
+    if(_av!==undefined && qtyNeeded>_av && qtyNeeded-_av<=_QTY_EPS) return [{expiry:chosenExpiry, qty:_av}];
+    return [{expiry:chosenExpiry, qty:qtyNeeded}];
+  }
+  if(!fieldsCfg().expiry){
+    const _av=stockQty(productId);
+    if(qtyNeeded>_av && qtyNeeded-_av<=_QTY_EPS && _av>0) return [{expiry:'', qty:_av}];
+    return [{expiry:'', qty:qtyNeeded}];
+  }
   // بنعيد ترتيب النتيجة هنا بدل الاعتماد على ترتيب stockBatches() الجاهز: ترتيبه بيستخدم localeCompare
   // اللي بيحط رمز "—" (تشغيلة بلا تاريخ) قبل التواريخ الرقمية في بعض المتصفحات/الأنظمة، فيخلي الخصم
   // ينزل من التشغيلة "بلا تاريخ" الأول بدل الأقرب انتهاءً فعليًا. هنا بنفصل التشغيلات المؤرخة (بترتيب
@@ -6564,9 +7147,9 @@ function resolveOutBatches(productId, chosenExpiry, qtyNeeded){
   const undated=rawBatches.filter(([exp])=>exp==='—');
   const batches=[...dated,...undated];
   if(batches.length===0) return [{expiry:'', qty:qtyNeeded}];
-  // تقريب لـ 6 خانات عشرية بس، محلي جوه الدالة دي بالظبط — بيمسح ضوضاء الفاصلة العائمة (زي 0.3-0.1) وقت توزيع
-  // الكمية على أكتر من تشغيلة صلاحية، من غير ما يأثر على أي كمية حقيقية (6 خانات أدق بكتير من أي وحدة بيع فعلية)
-  const r6=(n)=>Math.round(n*1e6)/1e6;
+  // تقريب لـ 9 خانات عشرية: بيمسح ضوضاء الفاصلة العائمة وقت توزيع الكمية على تشغيلات الصلاحية،
+  // وبدقة كافية إن بيع التجزئة المتكرر (2/3، 1/6) ما يراكمش خطأ يمنع بيع آخر شريط (كان 6 خانات)
+  const r6=(n)=>Math.round(n*1e9)/1e9;
   const out=[];
   let remaining=r6(qtyNeeded);
   for(const [exp,avail] of batches){
@@ -6574,10 +7157,11 @@ function resolveOutBatches(productId, chosenExpiry, qtyNeeded){
     const take=r6(Math.min(avail, remaining));
     if(take>0){ out.push({expiry: exp==='—'?'':exp, qty:take}); remaining=r6(remaining-take); }
   }
-  if(remaining>0){ // احتياط أخير (مايفترضش يحصل - رصيد الصنف الكلي اتفحص قبل النداء على الدالة دي)
+  if(remaining>_QTY_EPS){ // احتياط أخير (مايفترضش يحصل - رصيد الصنف الكلي اتفحص قبل النداء على الدالة دي)
     if(out.length>0) out[out.length-1].qty=r6(out[out.length-1].qty+remaining);
     else out.push({expiry:'', qty:remaining});
   }
+  // remaining <= _QTY_EPS: فرق تقريب تاريخي في حركات قديمة — بيتلغي عشان الرصيد يصفّر بالظبط بدل ما يفضل سالبًا بمقدار ميكرو
   return out;
 }
 
@@ -8114,19 +8698,19 @@ let repClientsFromDate='',repClientsToDate='';
 function clientSummaryData(from,to){
   const rows=clients.map(c=>{
     const openDate=c.openingDate||c.createdAt?.slice(0,10)||'';
-    const _openAmt=(to&&openDate&&openDate>to)?0:Number(c.opening||0);
+    const _openAmt=(!_roleOpeningVisible()||(to&&openDate&&openDate>to))?0:Number(c.opening||0);
     const openingInPeriod=(from&&openDate&&openDate>=from&&(!to||openDate<=to))?_openAmt:0;
     let opening=openingInPeriod?0:_openAmt;
     if(from){
-      opening+=invoices.filter(i=>i.clientId===c.id&&i.date<from).reduce((s,i)=>s+(Number(i.total)||0),0);
-      opening-=payments.filter(p=>p.clientId===c.id&&p.date<from).reduce((s,p)=>s+(Number(p.amount)||0),0);
-      opening-=returns.filter(r=>r.clientId===c.id&&r.date<from).reduce((s,r)=>s+(Number(r.total)||0),0);
-      opening+=returns.filter(r=>r.clientId===c.id&&r.cashRefund&&r.date<from).reduce((s,r)=>s+(Number(r.total)||0),0);
+      opening+=invoices.filter(i=>i.clientId===c.id&&_roleVis(i)&&i.date<from).reduce((s,i)=>s+(Number(i.total)||0),0);
+      opening-=payments.filter(p=>p.clientId===c.id&&_roleVis(p)&&p.date<from).reduce((s,p)=>s+(Number(p.amount)||0),0);
+      opening-=returns.filter(r=>r.clientId===c.id&&_roleVis(r)&&r.date<from).reduce((s,r)=>s+(Number(r.total)||0),0);
+      opening+=returns.filter(r=>r.clientId===c.id&&_roleVis(r)&&r.cashRefund&&r.date<from).reduce((s,r)=>s+(Number(r.total)||0),0);
     }
-    const sales=invoices.filter(i=>i.clientId===c.id&&(!from||i.date>=from)&&(!to||i.date<=to)).reduce((s,i)=>s+(Number(i.total)||0),0);
-    const paid=payments.filter(p=>p.clientId===c.id&&(!from||p.date>=from)&&(!to||p.date<=to)).reduce((s,p)=>s+(Number(p.amount)||0),0);
-    const ret=returns.filter(r=>r.clientId===c.id&&(!from||r.date>=from)&&(!to||r.date<=to)).reduce((s,r)=>s+(Number(r.total)||0),0);
-    const retRefunded=returns.filter(r=>r.clientId===c.id&&r.cashRefund&&(!from||r.date>=from)&&(!to||r.date<=to)).reduce((s,r)=>s+(Number(r.total)||0),0);
+    const sales=invoices.filter(i=>i.clientId===c.id&&_roleVis(i)&&(!from||i.date>=from)&&(!to||i.date<=to)).reduce((s,i)=>s+(Number(i.total)||0),0);
+    const paid=payments.filter(p=>p.clientId===c.id&&_roleVis(p)&&(!from||p.date>=from)&&(!to||p.date<=to)).reduce((s,p)=>s+(Number(p.amount)||0),0);
+    const ret=returns.filter(r=>r.clientId===c.id&&_roleVis(r)&&(!from||r.date>=from)&&(!to||r.date<=to)).reduce((s,r)=>s+(Number(r.total)||0),0);
+    const retRefunded=returns.filter(r=>r.clientId===c.id&&_roleVis(r)&&r.cashRefund&&(!from||r.date>=from)&&(!to||r.date<=to)).reduce((s,r)=>s+(Number(r.total)||0),0);
     const bal=opening+openingInPeriod+sales-ret-paid+retRefunded;
     return {client:c,opening,openingInPeriod,sales,ret,retRefunded,paid,bal};
   });
@@ -8138,19 +8722,19 @@ let repSuppliersFromDate='',repSuppliersToDate='';
 function supplierSummaryData(from,to){
   const rows=suppliers.map(sup=>{
     const openDate=sup.openingDate||sup.createdAt?.slice(0,10)||'';
-    const _openAmt=(to&&openDate&&openDate>to)?0:Number(sup.opening||0);
+    const _openAmt=(!_roleOpeningVisible()||(to&&openDate&&openDate>to))?0:Number(sup.opening||0);
     const openingInPeriod=(from&&openDate&&openDate>=from&&(!to||openDate<=to))?_openAmt:0;
     let opening=openingInPeriod?0:_openAmt;
     if(from){
-      opening+=purchases.filter(p=>p.supplierId===sup.id&&p.date<from).reduce((s,p)=>s+(Number(p.total)||0),0);
-      opening-=supplierPayments.filter(p=>p.supplierId===sup.id&&p.date<from).reduce((s,p)=>s+(Number(p.amount)||0),0);
-      opening-=purchaseReturns.filter(r=>r.supplierId===sup.id&&r.date<from).reduce((s,r)=>s+(Number(r.total)||0),0);
-      opening+=purchaseReturns.filter(r=>r.supplierId===sup.id&&r.cashRefund&&r.date<from).reduce((s,r)=>s+(Number(r.total)||0),0);
+      opening+=purchases.filter(p=>p.supplierId===sup.id&&_roleVis(p)&&p.date<from).reduce((s,p)=>s+(Number(p.total)||0),0);
+      opening-=supplierPayments.filter(p=>p.supplierId===sup.id&&_roleVis(p)&&p.date<from).reduce((s,p)=>s+(Number(p.amount)||0),0);
+      opening-=purchaseReturns.filter(r=>r.supplierId===sup.id&&_roleVis(r)&&r.date<from).reduce((s,r)=>s+(Number(r.total)||0),0);
+      opening+=purchaseReturns.filter(r=>r.supplierId===sup.id&&_roleVis(r)&&r.cashRefund&&r.date<from).reduce((s,r)=>s+(Number(r.total)||0),0);
     }
-    const purch=purchases.filter(p=>p.supplierId===sup.id&&(!from||p.date>=from)&&(!to||p.date<=to)).reduce((s,p)=>s+(Number(p.total)||0),0);
-    const paid=supplierPayments.filter(p=>p.supplierId===sup.id&&(!from||p.date>=from)&&(!to||p.date<=to)).reduce((s,p)=>s+(Number(p.amount)||0),0);
-    const ret=purchaseReturns.filter(r=>r.supplierId===sup.id&&(!from||r.date>=from)&&(!to||r.date<=to)).reduce((s,r)=>s+(Number(r.total)||0),0);
-    const retRefunded=purchaseReturns.filter(r=>r.supplierId===sup.id&&r.cashRefund&&(!from||r.date>=from)&&(!to||r.date<=to)).reduce((s,r)=>s+(Number(r.total)||0),0);
+    const purch=purchases.filter(p=>p.supplierId===sup.id&&_roleVis(p)&&(!from||p.date>=from)&&(!to||p.date<=to)).reduce((s,p)=>s+(Number(p.total)||0),0);
+    const paid=supplierPayments.filter(p=>p.supplierId===sup.id&&_roleVis(p)&&(!from||p.date>=from)&&(!to||p.date<=to)).reduce((s,p)=>s+(Number(p.amount)||0),0);
+    const ret=purchaseReturns.filter(r=>r.supplierId===sup.id&&_roleVis(r)&&(!from||r.date>=from)&&(!to||r.date<=to)).reduce((s,r)=>s+(Number(r.total)||0),0);
+    const retRefunded=purchaseReturns.filter(r=>r.supplierId===sup.id&&_roleVis(r)&&r.cashRefund&&(!from||r.date>=from)&&(!to||r.date<=to)).reduce((s,r)=>s+(Number(r.total)||0),0);
     const bal=opening+openingInPeriod+purch-ret-paid+retRefunded;
     return {supplier:sup,opening,openingInPeriod,purch,ret,retRefunded,paid,bal};
   });
@@ -8788,22 +9372,26 @@ async function renderDocToJpeg(title, bodyHtml){
   img.src=svgDataUrl;
   await loaded;
 
-  // نحترم حد مساحة الكانفاس على iOS Safari (~16.7M px) وحد الارتفاع عشان الكشف الطويل ما يطلعش أبيض
-  const MAX_CANVAS_AREA=15000000;
-  const MAX_CANVAS_DIM=14000;
-  let scale=Math.min(2, MAX_CANVAS_DIM/h, Math.sqrt(MAX_CANVAS_AREA/(w*h)));
+  // مستند أطول من صفحة: ما نرسمش المستند كله في كانفاس واحد — كان المقياس بيصغر
+  // كل ما المستند يطول عشان سقف مساحة/ارتفاع الكانفاس (600 صف = مقياس 0.5 وعرض
+  // 400px بس). بدل كده بنرجّع صورة الـSVG المتجهة نفسها، وsliceIntoA4Pages بترسم
+  // كل صفحة A4 لوحدها منها بمقياس ثابت 2 (نفس جودة الصفحة الواحدة) وترمي كانفاس
+  // الصفحة بعد تحويله JPEG — فالذاكرة على قد صفحة واحدة مهما طال المستند.
+  if(h>A4_HEIGHT_PX){
+    return {blob:null, canvas:null, img, scale:2, breakOffsets, subBreakOffsets, cssWidth:w, cssHeight:h,
+      pxWidth:Math.round(w*2), pxHeight:Math.round(A4_HEIGHT_PX*2)};
+  }
+  const scale=2;
   const canvas=document.createElement('canvas');
   canvas.width=Math.max(1,Math.round(w*scale)); canvas.height=Math.max(1,Math.round(h*scale));
   const ctx=canvas.getContext('2d');
   ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,canvas.width,canvas.height);
   ctx.drawImage(img,0,0,w*scale,contentH*scale);
+  img.src='';
 
-  let blob=null;
-  if(h<=A4_HEIGHT_PX){
-    blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.95));
-    if(!blob){ canvas.width=0; canvas.height=0; throw new Error('تعذر تجهيز صورة المستند'); }
-  }
-  return {blob, canvas, scale, breakOffsets, subBreakOffsets, cssWidth:w, cssHeight:h, pxWidth:canvas.width, pxHeight:canvas.height};
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.95));
+  if(!blob){ canvas.width=0; canvas.height=0; throw new Error('تعذر تجهيز صورة المستند'); }
+  return {blob, canvas, img:null, scale, breakOffsets, subBreakOffsets, cssWidth:w, cssHeight:h, pxWidth:canvas.width, pxHeight:canvas.height};
 }
 
 // بناء ملف PDF يدويًا (بدون أي مكتبة) بتضمين صورة كل صفحة على حدة — يقبل عدد أي من الصفحات.
@@ -8844,9 +9432,11 @@ function buildPdfFromJpegPages(pages){
   return new Blob([out],{type:'application/pdf'});
 }
 
-// يقسّم صورة المستند الكاملة (لو طولها أكبر من صفحة A4) لصفحات A4 حقيقية منفصلة — بيحاول يقطع
-// بعد نهاية أقرب صف جدول لحد الصفحة (مش في نص الصف) عشان الشكل يطلع مرتب. كل صفحة بتتحول JPEG لوحدها.
-async function sliceIntoA4Pages(canvas, cssWidth, cssHeightTotal, breakOffsets, scale, subBreakOffsets){
+// يقسّم المستند الطويل لصفحات A4 حقيقية منفصلة — بيحاول يقطع بعد نهاية أقرب صف
+// جدول لحد الصفحة (مش في نص الصف) عشان الشكل يطلع مرتب. كل صفحة بتترسم لوحدها
+// من المصدر (صورة SVG متجهة بمقياس مصدر 1، فالمتصفح بيرسم الشريحة المطلوبة بس
+// بدقة الهدف) وتتحول JPEG، وكانفاسها بيترمي قبل الصفحة اللي بعدها.
+async function sliceIntoA4Pages(source, cssWidth, cssHeightTotal, breakOffsets, scale, subBreakOffsets, srcScale){
   const footerGap=28;
   const cuts=[0]; let cursor=0;
   while(cursor<cssHeightTotal){
@@ -8863,6 +9453,11 @@ async function sliceIntoA4Pages(canvas, cssWidth, cssHeightTotal, breakOffsets, 
     cuts.push(best); cursor=best;
   }
   const totalPages=cuts.length-1;
+  // مقياس متكيف للمستند متعدد الصفحات: 144DPI للمتوسط و120DPI للطويل بجودة أقل قليلًا،
+  // بدل 192DPI/0.9 اللي خلّى كشف 600 فاتورة 17.69MB. القصير (صفحة واحدة) ما بيعدّيش من هنا
+  // وبيفضل 192DPI. النص عند 120DPI لسه مقروء بوضوح شاشة وطباعة عادية.
+  const effScale=totalPages>8?1.25:1.5;
+  const effQuality=totalPages>8?0.82:0.85;
 
   const pages=[];
   for(let i=0;i<totalPages;i++){
@@ -8870,17 +9465,17 @@ async function sliceIntoA4Pages(canvas, cssWidth, cssHeightTotal, breakOffsets, 
     const sliceH=sliceBottom-sliceTop;
     const topGap=i>0?16:0;
     const pageCanvas=document.createElement('canvas');
-    const pw=canvas.width, ph=Math.round(A4_HEIGHT_PX*scale);
+    const pw=Math.round(cssWidth*effScale), ph=Math.round(A4_HEIGHT_PX*effScale);
     pageCanvas.width=pw;
     pageCanvas.height=ph;
     const pctx=pageCanvas.getContext('2d');
     pctx.fillStyle='#ffffff'; pctx.fillRect(0,0,pw,ph);
-    pctx.drawImage(canvas, 0, sliceTop*scale, pw, sliceH*scale, 0, topGap*scale, pw, sliceH*scale);
+    pctx.drawImage(source, 0, sliceTop*srcScale, cssWidth*srcScale, sliceH*srcScale, 0, topGap*effScale, pw, sliceH*effScale);
     pctx.fillStyle='#9AA5AB';
-    pctx.font=`${13*scale}px "Segoe UI", Tahoma, Arial, sans-serif`;
+    pctx.font=`${13*effScale}px "Segoe UI", Tahoma, Arial, sans-serif`;
     pctx.textAlign='center'; pctx.direction='rtl';
-    pctx.fillText(`صفحة ${i+1} من ${totalPages}`, pw/2, ph-10*scale);
-    const pageBlob=await new Promise(resolve=>pageCanvas.toBlob(resolve,'image/jpeg',0.95));
+    pctx.fillText(`صفحة ${i+1} من ${totalPages}`, pw/2, ph-10*effScale);
+    const pageBlob=await new Promise(resolve=>pageCanvas.toBlob(resolve,'image/jpeg',effQuality));
     pageCanvas.width=0; pageCanvas.height=0;
     if(!pageBlob) throw new Error('تعذر تجهيز صفحة PDF');
     const jpegBytes=new Uint8Array(await pageBlob.arrayBuffer());
@@ -8890,20 +9485,21 @@ async function sliceIntoA4Pages(canvas, cssWidth, cssHeightTotal, breakOffsets, 
 }
 
 async function generateDocumentPdfBlob(title, bodyHtml){
-  const {blob, canvas, scale, breakOffsets, subBreakOffsets, cssWidth, cssHeight, pxWidth, pxHeight}=await renderDocToJpeg(title, bodyHtml);
+  const {blob, canvas, img, scale, breakOffsets, subBreakOffsets, cssWidth, cssHeight, pxWidth, pxHeight}=await renderDocToJpeg(title, bodyHtml);
   try{
     let pages;
     if(cssHeight<=A4_HEIGHT_PX){
       const jpegBytes=new Uint8Array(await blob.arrayBuffer());
       pages=[{jpegBytes, pageBlob:blob, pxWidth, pxHeight, ptWidth:cssWidth*0.75, ptHeight:cssHeight*0.75}];
     } else {
-      pages=await sliceIntoA4Pages(canvas, cssWidth, cssHeight, breakOffsets, scale, subBreakOffsets);
+      pages=await sliceIntoA4Pages(img, cssWidth, cssHeight, breakOffsets, scale, subBreakOffsets, 1);
     }
     const pdfBlob=buildPdfFromJpegPages(pages);
     const previewPages=pages.map(p=>p.pageBlob);
     return {pdfBlob, previewPages};
   }finally{
     if(canvas){ canvas.width=0; canvas.height=0; }
+    if(img){ img.src=''; }
   }
 }
 
@@ -9145,11 +9741,11 @@ async function printSuppliersSummaryPdf(from,to){
 function getClientStatementData(cid, from, to){
   const c=clients.find(c=>c.id===cid);
   if(!c) return null;
-  const cInvoices=invoices.filter(i=>i.clientId===cid&&(!isRestrictedRole()||roleCanSee(i)));
-  const cPayments=payments.filter(p=>p.clientId===cid);
-  const cReturns=returns.filter(r=>r.clientId===cid);
+  const cInvoices=invoices.filter(i=>i.clientId===cid&&_roleVis(i));
+  const cPayments=payments.filter(p=>p.clientId===cid&&_roleVis(p));
+  const cReturns=returns.filter(r=>r.clientId===cid&&_roleVis(r));
   const allEvents=[
-    ...(Number(c.opening||0)!==0?[{date:c.openingDate||c.createdAt?.slice(0,10)||businessDate(),type:'opening',label:Number(c.opening)<0?'رصيد افتتاحي (دائن له)':'رصيد افتتاحي',amount:Number(c.opening),id:null,createdAt:''}]:[]),
+    ...(_roleOpeningVisible()&&Number(c.opening||0)!==0?[{date:c.openingDate||c.createdAt?.slice(0,10)||businessDate(),type:'opening',label:Number(c.opening)<0?'رصيد افتتاحي (دائن له)':'رصيد افتتاحي',amount:Number(c.opening),id:null,createdAt:''}]:[]),
     ...cInvoices.map(i=>({date:i.date,type:'invoice',label:'فاتورة #'+(docNo(i)||i.id.slice(-4))+(i.isCash?' 💵 (كاش - مسددة فورًا)':''),amount:i.total,id:i.id,lines:i.lines,createdAt:i.createdAt,bk:bookNoOf(i)})),
     ...cPayments.map(p=>({date:p.date,type:'payment',label:'سداد'+(p.note?' — '+p.note:'')+(p.discount?' (شامل خصم '+fmt(p.discount)+' ج)':''),amount:p.amount,id:null,srcId:p.id,createdAt:p.createdAt,bk:bookNoOf(p)})),
     ...cReturns.map(r=>({date:r.date,type:'return',label:'مرتجع #'+(docNo(r)||r.id.slice(-4))+(r.cashRefund?' 💵 ('+viaAmountLabel(r,'مسترد فورًا')+')':''),amount:r.total,id:r.id,lines:r.lines,createdAt:r.createdAt,bk:bookNoOf(r)})),
@@ -10054,7 +10650,7 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo='', viaI
       invLines.forEach(l=>{ if(l.productId) _newByPid[l.productId]=(_newByPid[l.productId]||0)+lineMainQty(l)+lineMainBonus(l); });
       for(const pid of Object.keys(_retMap)){
         const rQty=_retMap[pid].returned||0;
-        if(rQty>0 && (_newByPid[pid]||0)<rQty-1e-6){
+        if(rQty>0 && (_newByPid[pid]||0)<rQty-_QTY_EPS){
           const _rp=stock.find(s=>s.id===pid);
           showToast(`❌ مينفعش تقلل كمية "${_rp?.name||'المنتج'}" عن ${fmtQty(rQty)} — في مرتجع مربوط بالفاتورة دي بالكمية دي`);
           return;
@@ -10094,7 +10690,7 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo='', viaI
         for(const pid of Object.keys(_retMap)){
           const rQty=_retMap[pid].returned||0;
           const _paidFloor=Math.min(_oldPaid[pid]||0,rQty);
-          if(rQty>0 && (_newPaid[pid]||0)<_paidFloor-1e-6){
+          if(rQty>0 && (_newPaid[pid]||0)<_paidFloor-_QTY_EPS){
             const _rp=stock.find(x=>x.id===pid);
             showToast(`❌ مينفعش تحوّل كمية "${_rp?.name||'المنتج'}" المرتجعة لبونص أو تقلل المدفوع منها عن ${fmtQty(_paidFloor)} — في مرتجع مربوط بيها`);
             return;
@@ -10136,7 +10732,7 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo='', viaI
     const batches=stockBatches(productId);
     const batch=batches.find(([exp])=>exp===expiry);
     const available=batch?batch[1]:0;
-    if(total>available+1e-6){
+    if(total>available+_QTY_EPS){
       rollbackEdit();
       showToast(`❌ الكمية المتاحة من "${p?.name||'المنتج'}" بتاريخ ${expiry} هي ${fmtQty(available)} فقط\nإجمالي المطلوب في الفاتورة: ${fmtQty(total)}`);
       return;
@@ -10145,7 +10741,7 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo='', viaI
   for(const productId of Object.keys(totalByProduct)){
     const total=totalByProduct[productId];
     const available=stockQty(productId);
-    if(total>available+1e-6){
+    if(total>available+_QTY_EPS){
       rollbackEdit();
       const p=stock.find(p=>p.id===productId);
       showToast(`❌ الكمية المتاحة من "${p?.name||'المنتج'}" هي ${fmtQty(available)} فقط\nإجمالي المطلوب في الفاتورة: ${fmtQty(total)}`);
@@ -10186,7 +10782,45 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo='', viaI
   }
   if(!isCash && downPay>0 && (_manualPaid+_retCredit)>0 && _manualPaid+_retCredit+downPay>total+0.01){
     const _oldDown=payments.filter(p=>p.invoiceId===editInvoiceId&&p.isDownPaymentAuto).reduce((sm,p)=>sm+(Number(p.amount)||0),0);
-    if(Math.abs(downPay-_oldDown)>0.01){ rollbackEdit(); showToast(`❌ على الفاتورة تحصيل يدوي ${fmt(_manualPaid)} ج — الدفعة الأولى ${fmt(downPay)} ج هتضاعف التحصيل فوق إجمالي ${fmt(total)} ج`); return; }
+    if(downPay>_oldDown+0.01){ rollbackEdit(); showToast(`❌ على الفاتورة تحصيل يدوي ${fmt(_manualPaid)} ج — الدفعة الأولى ${fmt(downPay)} ج هتضاعف التحصيل فوق إجمالي ${fmt(total)} ج`); return; }
+  }
+  // خفض فاتورة آجلة محصّلة (مربوط أو «عام على الحساب» وهو افتراضي فورم التحصيل، أو دفعة أولى)
+  // ممكن يخلّي رصيد العميل الكلي دائنًا أو يزوّد دائنًا قائمًا — تأكيد صريح بالمبالغ، مش بصمت.
+  // الحكم على الرصيد الكلي قبل/بعد: لو ديون تانية تغطي المحصّل مفيش إنذار كاذب، ولو الدائن
+  // قائم أصلًا والتعديل مش هيزوّده (سجل تاريخي) بيعدّي من غير إزعاج.
+  if(!isCash && editInvoiceId && removedInv){
+    const _oldAutoAll=payments.filter(p=>p.invoiceId===editInvoiceId&&(p.isCashAuto||p.isDownPaymentAuto)).reduce((sm,p)=>sm+(Number(p.amount)||0),0);
+    const _oldTotal=Number(removedInv.total)||0;
+    const _parties=[];
+    if(clientId===removedInv.clientId){
+      const _before=clientBalance(clientId)+_oldTotal; // الفاتورة متشالة مؤقتًا من invoices وقت الفحص
+      _parties.push({before:_before, after:_before-_oldTotal+total+_oldAutoAll-downPay});
+    }else{
+      const _oldBal=clientBalance(removedInv.clientId);
+      _parties.push({before:_oldBal+_oldTotal, after:_oldBal+_oldAutoAll});
+      const _newBal=clientBalance(clientId);
+      _parties.push({before:_newBal, after:_newBal+total-downPay});
+    }
+    const _worst=_parties.filter(p=>p.after<-0.01 && p.after<p.before-0.01).sort((a,b)=>a.after-b.after)[0];
+    if(_worst){
+      const _unlinkedAll=payments.filter(p=>p.clientId===clientId&&!p.invoiceId&&!p.isCashAuto&&!p.isDownPaymentAuto).reduce((sm,p)=>sm+(Number(p.amount)||0),0);
+      const _paidAll=_manualPaid+_retCredit+downPay+_unlinkedAll;
+      const _sig=editInvoiceId+'|'+clientId+'|'+total+'|'+downPay+'|'+_manualPaid+'|'+_round2(_retCredit)+'|'+_round2(_unlinkedAll)+'|'+_round2(_worst.after);
+      if(window._invOverpayOk!==_sig){
+        rollbackEdit();
+        const _tabId=activeOpenId;
+        showConfirm(`⚠️ الفاتورة بعد التعديل إجماليها ${fmt(total)} ج، والمحصّل على حساب العميل ${fmt(_paidAll)} ج (دفعة أولى ${fmt(downPay)} + تحصيل مربوط ${fmt(_manualPaid)} + تحصيل عام على الحساب ${fmt(_unlinkedAll)}${_retCredit>0.01?' + رصيد مرتجع '+fmt(_retCredit):''}) — رصيد العميل الكلي هيبقى دائن ${fmt(-_worst.after)} ج له عندك (كان ${fmt(_worst.before)} ج قبل التعديل). متأكد إنك عايز تحفظ كده؟ لو النقدية اتردت للعميل، عدّل التحصيل/الدفعة الأول.`, function(){
+          window._invOverpayOk=_sig;
+          // نفس إغلاق التاب/تنظيف المسودة بتاع الحفظ العادي، وإلا تاب التعديل القديم
+          // يفضل محفوظًا ويرجع بالقيمة قبل التخفيض بعد إعادة الفتح ويحفظها بصمت.
+          const _t=_tabId?_tabById(_tabId):null;
+          if(_t && activeOpenId===_tabId && _t.editId===editInvoiceId) saveActiveTab(_tabId);
+          else _saveInvoiceCore(clientId, date, isCash, downPayment, bookNo, viaInfo);
+        });
+        return;
+      }
+      window._invOverpayOk=null;
+    }
   }
   if(!isCash && downPay>0 && _unlinkedPaid>0.01 && removedInv && !removedInv.isCash){
     const _oldDown2=payments.filter(p=>p.invoiceId===editInvoiceId&&p.isDownPaymentAuto).reduce((sm,p)=>sm+(Number(p.amount)||0),0);
@@ -10235,7 +10869,14 @@ function _saveInvoiceCore(clientId, date, isCash, downPayment=0, bookNo='', viaI
     }
   });
   // فاتورة كاش: بتسجل سداد فوري تلقائي بكامل قيمة الفاتورة، بنفس منطق تسجيل السداد اليدوي بالظبط
-  const _cashAutoAmt=isCash?Math.max(0,_round2(total-_manualPaid-_retCredit)):0;
+  // فاتورة كاش أصلًا وبتتعدّل وهي كاش: النقدية اتقبضت خلاص، فالتحصيل التلقائي بيتحرك بفرق الإجمالي بس
+  // (زيادة تتقبض، نقص يترد) — خصم رصيد المرتجع/اليدوي هنا كان بيبخّر نقدية ويمسح رصيد العميل الدائن.
+  // الخصم ده صح بس عند التحويل من آجل لكاش (لسه ما اتقبضش غير اليدوي ورصيد المرتجع).
+  const _oldCashAuto=oldAutoPays.filter(p=>p.isCashAuto).reduce((sm,p)=>sm+(Number(p.amount)||0),0);
+  const _wasCash=!!(removedInv&&removedInv.isCash);
+  const _cashAutoAmt=!isCash?0:(_wasCash&&(_oldCashAuto>0||_manualPaid+_retCredit>=(Number(removedInv.total)||0)-0.01)
+    ?Math.max(0,_round2(_oldCashAuto+total-(Number(removedInv.total)||0)))
+    :Math.max(0,_round2(total-_manualPaid-_retCredit)));
   if(isCash && _cashAutoAmt>0){
     const cashPay=viaApply({id:uid(),..._devField(removedInv),clientId,invoiceId:inv.id,amount:_cashAutoAmt,discount:undefined,date,note:'فاتورة كاش #'+docNo(inv),isCashAuto:true,createdAt:autoPayCreatedAt,...(inv.createdBy?{createdBy:inv.createdBy}:{})},_invVia);
     payments.push(cashPay);
@@ -10729,7 +11370,11 @@ function resumeHeldInvoice(id){
 
 // حذف فاتورة معلقة نهائيًا (لو مش محتاجها خالص)
 function deleteHeldInvoice(id){
+  const held=heldInvoices.find(h=>h.id===id);
+  if(!held || !roleCanModify(held)){ showToast('غير مسموح بحذف الفاتورة المعلقة دي'); return; }
   showConfirm('هتحذف الفاتورة المعلقة دي نهائيًا؟ مش هينفع ترجعها بعد كده.', function(){
+    const cur=heldInvoices.find(h=>h.id===id);
+    if(!cur || !roleCanModify(cur)) return;
     recordDeletion('heldInvoices',id);
     heldInvoices=heldInvoices.filter(h=>h.id!==id);
     save();
@@ -10762,7 +11407,7 @@ function renderHeldInvoicesBlock(){
       </div>
       <div class="list-item-actions">
         <button class="btn-sm green" onclick="resumeHeldInvoice('${h.id}')">▶️ استئناف</button>
-        <button class="btn-sm red" onclick="deleteHeldInvoice('${h.id}')">🗑 حذف نهائي</button>
+        ${roleCanModify(h)?`<button class="btn-sm red" onclick="deleteHeldInvoice('${h.id}')">🗑 حذف نهائي</button>`:''}
       </div>
     </div>`;
   }).join('');
@@ -12580,7 +13225,7 @@ function saveMovement(){
   const expiry=currentMovType==='in'?(document.getElementById('mov_expiry')?.value||''):'';
   if(!productId||!Number.isFinite(qty)||qty<=0){showToast('اختر منتج وأدخل كمية صحيحة أكبر من صفر');return;}
   if(isServiceItem(productId)){showToast('مينفعش تسجل حركة مخزن لصنف خدمي');return;}
-  if(currentMovType==='out'&&stockQty(productId)<qty-1e-6){showToast('الكمية المتاحة '+fmtQty(stockQty(productId))+' فقط');return;}
+  if(currentMovType==='out'&&stockQty(productId)<qty-_QTY_EPS){showToast('الكمية المتاحة '+fmtQty(stockQty(productId))+' فقط');return;}
   if(currentMovType==='out'){
     resolveOutBatches(productId,'',qty).forEach(b=>{
       movements.push({id:uid(),productId,type:'out',qty:b.qty,date,note,expiry:b.expiry,...(reason==='damage'?{reason:'damage'}:{})});
@@ -12667,7 +13312,7 @@ function saveProduction(){
   inputs.forEach(inp=>{ neededRaw[inp.productId]=(neededRaw[inp.productId]||0)+inp.qty; });
   for(const pid of Object.keys(neededRaw)){
     const avail=stockQty(pid);
-    if(avail<neededRaw[pid]-1e-6){
+    if(avail<neededRaw[pid]-_QTY_EPS){
       showToast('الكمية المتاحة من "'+(stock.find(s=>s.id===pid)?.name||'')+'" مش كفاية (المتاح: '+fmtQty(avail)+' — المطلوب: '+fmtQty(neededRaw[pid])+')');
       return;
     }
@@ -16031,7 +16676,7 @@ function renderItemProfitabilityHtml(fromVal,toVal){
   const totalProfit=totalRevenue-totalCost;
   const sortBtn=(key,label)=>`<button class="btn-sm" style="background:${itemProfitSort===key?'var(--bg-1a5276,#1A5276)':'var(--bg-d5d8dc,#D5D8DC)'};color:${itemProfitSort===key?'#fff':'var(--tx-333,#333)'}" onclick="itemProfitSort='${key}';renderReports()">${label}</button>`;
   const rowsHtml=rows.map(r=>`<tr>
-      <td>${esc(r.name)}${r.bonusQty>0.001?`<div style="font-size:10px;color:var(--tx-aab7b8,#AAB7B8)">+${fmtQty(r.bonusQty)} بونص</div>`:''}${Math.abs(r.qty)<0.001&&Math.abs(r.pretAdj||0)>0.005?`<div style="font-size:10px;color:var(--tx-aab7b8,#AAB7B8)">تسوية تكلفة مردود مشتريات (مفيش مبيعات في الفترة)</div>`:''}${Math.abs(r.adjCost||0)>0.005?`<div style="font-size:10px;color:var(--tx-c0392b,#C0392B)">${esc(r.adjReason||'تسوية مخزون')} بتكلفة ${fmt(Math.abs(r.adjCost))} ج</div>`:''}</td>
+      <td>${esc(r.name)}${r.bonusQty>0.001?`<div style="font-size:10px;color:var(--tx-aab7b8,#AAB7B8)">+${fmtQty(r.bonusQty)} بونص</div>`:''}${Math.abs(r.qty)<0.001&&Math.abs(r.pretAdj||0)>0.005?`<div style="font-size:10px;color:var(--tx-aab7b8,#AAB7B8)">تسوية تكلفة مردود مشتريات (مفيش مبيعات في الفترة)</div>`:''}${Math.abs(r.adjCost||0)>0.005?`<div style="font-size:10px;color:var(--tx-c0392b,#C0392B)">${esc(r.adjReason==='damage'?'تالف/هالك مخزون':(r.adjReason||'تسوية مخزون'))} بتكلفة ${fmt(Math.abs(r.adjCost))} ج</div>`:''}</td>
       <td style="text-align:center;white-space:nowrap">${esc(r.unit)||'—'}</td>
       <td style="text-align:center;white-space:nowrap">${fmtQty(r.qty)}</td>
       <td style="text-align:center">${fmt(r.revenue)}</td>
@@ -16170,6 +16815,29 @@ function renderClientProfitabilityHtml(fromVal,toVal){
   const totalDiscAllowed=rows.reduce((s,r)=>s+(r.discAllowed||0),0);
   const totalProfit=totalRevenue-totalCost;
   const totalInv=rows.reduce((s,r)=>s+r.invCount,0);
+  // مطابقة مع ربحية الأصناف/قائمة الدخل (من غير فلتر عملاء بس): ربح العملاء بيخصم الخصم المسموح
+  // ومبيشيلش التالف/تسويات المخزون غير المنسوبة لعميل، فإجماليه بيختلف عن مجمل الربح بمقدار البندين دول
+  let _reconHtml='';
+  if(!clientProfitFilterIds.length){
+    const _pmv=(a,rev)=>{const m=accountPeriodMovement(a,fromVal,toVal); return rev?(m.totalCredit-m.totalDebit):(m.totalDebit-m.totalCredit);};
+    const _gross=_pmv('sales',true)-_pmv('cogs');
+    const _nonClientCost=_pmv('cogs')-totalCost; // تالف/تسويات مخزون/تسوية مردود مشتريات/فروق قيود
+    const _discJ=_pmv('discountAllowed');
+    const _residual=_gross-(totalProfit+_discJ-_nonClientCost);
+    const _net=_gross-_pmv('directcost')-_pmv('opex')-_discJ+_pmv('discountEarned',true);
+    if(Math.abs(_nonClientCost)>0.005||Math.abs(_discJ)>0.005||Math.abs(_residual)>0.005){
+      const _line=(lbl,val,bold)=>`<div style="display:flex;justify-content:space-between;padding:3px 0;${bold?'font-weight:bold;border-top:1px solid var(--bd-d5d8dc,#D5D8DC);margin-top:3px;padding-top:6px;':''}"><div>${lbl}</div><div>${fmt(val)} ج</div></div>`;
+      _reconHtml=`<div style="margin-top:10px;padding:10px;border:1px dashed var(--bd-d5d8dc,#D5D8DC);border-radius:8px;font-size:12px">
+        <div style="font-weight:bold;margin-bottom:4px">🧮 مطابقة إجمالي ربحية العملاء مع مجمل ربح قائمة الدخل (نفس إجمالي ربحية الأصناف)</div>
+        ${_line('إجمالي ربحية العملاء فوق',totalProfit)}
+        ${Math.abs(_nonClientCost)>0.005?_line('(-) تكلفة غير منسوبة لعميل (تالف/تسويات مخزون وفروق تكلفة في القيود)',_nonClientCost):''}
+        ${Math.abs(_discJ)>0.005?_line('(+) خصم مسموح به (اتخصم هنا من العميل، وفي قائمة الدخل سطر لوحده تحت المجمل)',_discJ):''}
+        ${Math.abs(_residual)>0.005?_line('فروق أخرى (مبيعات/مرتجعات بلا عميل أو فروق قيود)',_residual):''}
+        ${_line('= مجمل الربح (قائمة الدخل = ربحية الأصناف)',_gross,true)}
+        ${_line('= صافي الربح بعد المصروفات والخصومات (قائمة الدخل)',_net)}
+      </div>`;
+    }
+  }
   const sortBtn=(key,label)=>`<button class="btn-sm" style="background:${clientProfitSort===key?'var(--bg-1a5276,#1A5276)':'var(--bg-d5d8dc,#D5D8DC)'};color:${clientProfitSort===key?'#fff':'var(--tx-333,#333)'}" onclick="clientProfitSort='${key}';renderReports()">${label}</button>`;
   const rowsHtml=rows.map(r=>`<tr>
       <td>${esc(r.name)}${r.discAllowed>0.005?`<div style="font-size:10px;color:var(--tx-aab7b8,#AAB7B8)">بعد خصم مسموح به ${fmt(r.discAllowed)} ج</div>`:''}</td>
@@ -16196,7 +16864,8 @@ function renderClientProfitabilityHtml(fromVal,toVal){
         <td style="text-align:center;color:${totalProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'}">${totalRevenue>0.005?(totalProfit/totalRevenue*100).toFixed(1)+'%':'—'}</td>
       </tr></tfoot>
     </table></div>
-    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:6px">💡 نفس منهجية "ربحية الأصناف" بالظبط (تكلفة بمتوسط الشراء المرجح). تفاصيل ربح كل صنف لوحده تلاقيها في كارت ربحية الأصناف فوق. المرتجعات${totalDiscAllowed>0.005?' والخصومات المسموح بها ('+fmt(totalDiscAllowed)+' ج)':''} في نفس الفترة بتتخصم تلقائيًا من عميلها.</div>`;
+    ${_reconHtml}
+    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:6px">💡 التكلفة بمتوسط الشراء المرجح زي ربحية الأصناف، لكن التقرير ده بيخصم الخصم المسموح به من عميله ومبيحمّلش التالف/تسويات المخزون على عميل — عشان كده إجماليه بيختلف عن مجمل ربح قائمة الدخل وربحية الأصناف، والمطابقة فوق بتوضّح الفرق بند بند. تفاصيل ربح كل صنف لوحده تلاقيها في كارت ربحية الأصناف فوق. المرتجعات${totalDiscAllowed>0.005?' والخصومات المسموح بها ('+fmt(totalDiscAllowed)+' ج)':''} في نفس الفترة بتتخصم تلقائيًا من عميلها.</div>`;
 }
 
 function renderGeneralLedgerHtml(fromVal,toVal){
@@ -16297,7 +16966,7 @@ function renderIncomeStatementHtml(fromVal,toVal){
     ${Math.abs(discountEarned-mobProfitMovement(fromVal,toVal))>0.004?row('(+) خصم مكتسب (موردين)', discountEarned-mobProfitMovement(fromVal,toVal)):''}
     ${Math.abs(mobProfitMovement(fromVal,toVal))>0.004?row('(+) عمولات وخصومات (محل الموبيلات)', mobProfitMovement(fromVal,toVal)):''}
     ${row('= صافي الربح', netProfit, {bold:true, border:true, color:netProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
-    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 إيرادات المبيعات = إجمالي الفواتير قبل خصم المرتجعات، وصافي المبيعات بعد خصم المرتجعات. تكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف. لو صنف اتباع من غير ما يكون له سعر شراء مسجّل (رصيد افتتاحي أو فاتورة شراء)، تكلفته بتحسب صفر مؤقتًا لحد ما تتسجّل تكلفته — وقتها الأرقام بتتظبط تلقائيًا من غير أي تعديل يدوي.</div>`;
+    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 إيرادات المبيعات المعروضة صافي بعد خصم مرتجعات الفترة. تكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف. لو صنف اتباع من غير ما يكون له سعر شراء مسجّل (رصيد افتتاحي أو فاتورة شراء)، تكلفته بتحسب صفر مؤقتًا لحد ما تتسجّل تكلفته — وقتها الأرقام بتتظبط تلقائيًا من غير أي تعديل يدوي.</div>`;
 }
 
 // تقرير صافي الربح بالإجماليات — نسخة مبسّطة من قائمة الدخل بنفس أرقامها بالظبط:
@@ -16332,7 +17001,7 @@ function renderNetProfitReportHtml(fromVal,toVal){
     ${Math.abs(discountEarned-mobProfitMovement(fromVal,toVal))>0.004?row('(+) خصم مكتسب (موردين)', discountEarned-mobProfitMovement(fromVal,toVal)):''}
     ${Math.abs(mobProfitMovement(fromVal,toVal))>0.004?row('(+) عمولات وخصومات (محل الموبيلات)', mobProfitMovement(fromVal,toVal)):''}
     ${row('= صافي الربح', netProfit, {bold:true, border:true, color:netProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'})}
-    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 إجمالي المصروفات بيشمل المصاريف التشغيلية والتكلفة المباشرة والخصم المسموح به للعملاء. إيرادات المبيعات = إجمالي الفواتير قبل خصم المرتجعات، وصافي المبيعات بعد خصم المرتجعات، وتكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف.</div>`;
+    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:8px">💡 إجمالي المصروفات بيشمل المصاريف التشغيلية والتكلفة المباشرة والخصم المسموح به للعملاء. إيرادات المبيعات المعروضة صافي بعد خصم مرتجعات الفترة، وتكلفة البضاعة المباعة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف.</div>`;
 }
 
 // تنبيه ظاهر لو فيه قيد تسوية مخزون تلقائي (inventoryTrueUp) — عشان التسوية دي تبقى معلومة لصاحب
@@ -16728,11 +17397,11 @@ function renderSupplierDetail(){
 function getSupplierStatementData(sid, from, to){
   const s=suppliers.find(s=>s.id===sid);
   if(!s) return null;
-  const sPurchases=purchases.filter(p=>p.supplierId===sid);
-  const sPayments=supplierPayments.filter(p=>p.supplierId===sid);
-  const sReturns=purchaseReturns.filter(r=>r.supplierId===sid);
+  const sPurchases=purchases.filter(p=>p.supplierId===sid&&_roleVis(p));
+  const sPayments=supplierPayments.filter(p=>p.supplierId===sid&&_roleVis(p));
+  const sReturns=purchaseReturns.filter(r=>r.supplierId===sid&&_roleVis(r));
   const allEvents=[
-    ...(Number(s.opening||0)!==0?[{date:s.openingDate||s.createdAt?.slice(0,10)||businessDate(),type:'opening',label:Number(s.opening)<0?'رصيد افتتاحي (لنا عنده)':'رصيد افتتاحي',amount:Number(s.opening),id:null,createdAt:''}]:[]),
+    ...(_roleOpeningVisible()&&Number(s.opening||0)!==0?[{date:s.openingDate||s.createdAt?.slice(0,10)||businessDate(),type:'opening',label:Number(s.opening)<0?'رصيد افتتاحي (لنا عنده)':'رصيد افتتاحي',amount:Number(s.opening),id:null,createdAt:''}]:[]),
     ...sPurchases.map(p=>({date:p.date,type:'purchase',label:'فاتورة مشتريات #'+(docNo(p)||p.id.slice(-4))+(p.isCash?' 💵 (كاش - مسددة فورًا)':''),amount:p.total,id:p.id,lines:p.lines,createdAt:p.createdAt,bk:bookNoOf(p)})),
     ...sPayments.map(p=>({date:p.date,type:'payment',label:'سداد'+(p.note?' — '+p.note:'')+(p.discount?' (شامل خصم '+fmt(p.discount)+' ج)':''),amount:p.amount,id:null,srcId:p.id,createdAt:p.createdAt,bk:bookNoOf(p)})),
     ...sReturns.map(r=>({date:r.date,type:'return',label:'مردود مشتريات #'+(docNo(r)||r.id.slice(-4))+(r.cashRefund?' 💰 ('+viaAmountLabel(r,'مسترد فورًا')+')':''),amount:r.total,id:r.id,lines:r.lines,createdAt:r.createdAt,bk:bookNoOf(r)})),
@@ -17114,11 +17783,11 @@ function renderPurchases(){
 }
 
 // ===== سكان فواتير المشتريات — منطق التحليل والمطابقة (بدون أي لمس لبيانات البرنامج) =====
-const _INV_UNITS=['pcs','pc','piece','box','bx','carton','ctn','btl','bottle','bag','sachet','vial','amp','ampoule','kg','kgs','gm','g','gram','lit','ltr','l','ml','unit','pack','jar','tab','tabs','tablet','cap','caps','capsule','drum','can','roll','set','strip','strips','str','blister','tube','doz','dozen','علبة','كرتونة','كرتون','عبوة','زجاجة','كيلو','لتر','قطعة','كيس','وحدة','شيكارة','جركن','دسته','دستة','فيال','امبول','عبوه','علبه','كرتونه','شريط','شرائط','شرايط','حبة','حبه','قرص','اقراص','أقراص','كبسولة','كبسوله','انبوبة','أنبوبة','انبوبه','باكو','باكيت','ظرف'];
+const _INV_UNITS=['pcs','pc','piece','box','bx','carton','ctn','btl','bottle','bag','sachet','vial','amp','ampoule','kg','kgs','gm','g','gram','lit','ltr','l','ml','unit','pack','jar','tab','tabs','tablet','cap','caps','capsule','drum','can','roll','set','strip','strips','str','blister','tube','doz','dozen','علبة','كرتونة','كرتون','عبوة','زجاجة','كيلو','لتر','قطعة','كيس','وحدة','شيكارة','جركن','دسته','دستة','فيال','امبول','عبوه','علبه','كرتونه','شريط','شرائط','شرايط','حبة','حبه','قرص','اقراص','أقراص','كبسولة','كبسوله','انبوبة','أنبوبة','انبوبه','باكو','باكيت','ظرف','جم','جرام','مل','مجم'];
 const _INV_SKIP_EN=/\b(total|subtotal|sub\s+total|grand\s+total|net|vat|tax|tel|phone|mobile|invoice|date|page|balance|discount|paid|due|amount|signature)\b/i;
-const _INV_SKIP_AR=/(?:^|[\s:.\-/()،])(الاجمالي|الإجمالي|المجموع|صافي|ضريبة|تليفون|تلفون|موبايل|فاتورة|تاريخ|رقم|الرصيد|خصم|توقيع)(?:$|[\s:.\-/()،])/;
+const _INV_SKIP_AR=/(?:^|[\s:.\-/()،])(الاجمالي|الإجمالي|إجمالي|اجمالي|المجموع|مجموع|صافي|ضريبة|تليفون|تلفون|موبايل|الفاتورة|فاتورة|تاريخ|رقم|الرصيد|رصيد|خصم|توقيع)(?:$|[\s:.\-/()،])/;
 const _INV_SKIP_EN_G=/\b(total|subtotal|sub\s+total|grand\s+total|net|vat|tax|tel|phone|mobile|invoice|date|page|balance|discount|paid|due|amount|signature)\b/ig;
-const _INV_SKIP_AR_G=/(?:^|[\s:.\-/()،])(الاجمالي|الإجمالي|المجموع|صافي|ضريبة|تليفون|تلفون|موبايل|فاتورة|تاريخ|رقم|الرصيد|خصم|توقيع)(?=$|[\s:.\-/()،])/g;
+const _INV_SKIP_AR_G=/(?:^|[\s:.\-/()،])(الاجمالي|الإجمالي|إجمالي|اجمالي|المجموع|مجموع|صافي|ضريبة|تليفون|تلفون|موبايل|الفاتورة|فاتورة|تاريخ|رقم|الرصيد|رصيد|خصم|توقيع)(?=$|[\s:.\-/()،])/g;
 function _invHasSkip(s){ return _INV_SKIP_EN.test(s) || _INV_SKIP_AR.test(s); }
 function _invUnitGroup(u){
   const t=String(u||'').toLowerCase().replace(/[.,]/g,'').replace(/[إأآ]/g,'ا').replace(/ة/g,'ه').replace(/[ى]/g,'ي').trim();
@@ -17148,6 +17817,19 @@ function _invIsJunkNum(t){ return /^[A-Za-z]{1,2}[.,]\d{1,2}$/.test(t); }
 function _invIsNumTok(t){ t=_invFixTok(t); return /^\d[\d,]*(\.\d+)?%?$/.test(_invDigits(t)) || /^\d*\.\d+%?$/.test(_invDigits(t)); }
 function _invNum(t){ let s=_invDigits(_invFixTok(t)).replace(/%$/,''); if(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s=s.replace(/,/g,''); else s=s.replace(/,/g,'.'); const n=parseFloat(s); return isFinite(n)?n:NaN; }
 function _invIsUnitTok(t){ return _INV_UNITS.indexOf(String(t).toLowerCase().replace(/[.,]/g,''))>=0; }
+// عملة مكتوبة في سطر الفاتورة (ج.م / جنيه / EGP...) مش جزء من الاسم ولا الأرقام —
+// وجودها كان بيكسر مسح الأرقام فالسطر يسقط بصمت (P1-10).
+function _invIsCurrencyTok(t){
+  const x=String(t||'').trim().toLowerCase();
+  return /^(ج\.?م\.?|جنيه[اً]?|جنية|جنيها|egp|l\.?e\.?|le)$/.test(x);
+}
+function _invStripCurrency(line){
+  let x=String(line||'');
+  x=x.replace(/(\d)(ج\.م\.?|جنيه[اً]?|جنية|egp)(?=\s|$)/gi,'$1 ');
+  x=x.replace(/(^|\s)(ج\.م\.?)(\d)/g,'$1 $3');
+  x=x.replace(/(^|\s)(ج\s+م|ج\.م\.?|جنيه[اً]?|جنية|جنيها|egp|l\.e\.?)(?=\s|$)/gi,' ');
+  return x.replace(/\s+/g,' ').trim();
+}
 function _invClose(a,b){ return Math.abs(a-b)<=Math.max(0.05,Math.abs(b)*0.005); }
 // بيدوّر على أعلى توليفة تقييمًا (كمية، سعر، [خصم%]) يطلعوا الإجمالي في LTR وRTL
 function _invFindCombo(nums, side){
@@ -17209,7 +17891,7 @@ function _invFindCombo(nums, side){
 function scParseInvoiceText(lines){
   const cand=[];
   (lines||[]).forEach((raw,idx)=>{
-    const line=String(raw||'').replace(/[|\[\]{}_~`"“”‘’]/g,' ').replace(/\s+/g,' ').trim();
+    const line=_invStripCurrency(String(raw||'').replace(/[|\[\]{}_~`"“”‘’]/g,' ').replace(/\s+/g,' ').trim());
     if(!line) return;
     const toks=line.split(' ');
     const run=(from,step)=>{
@@ -17217,19 +17899,25 @@ function scParseInvoiceText(lines){
       for(let i=from; i>=0&&i<toks.length; i+=step){
         if(_invIsNumTok(toks[i])) out.push({i,v:_invNum(toks[i]),raw:toks[i]});
         else if(_invIsJunkNum(toks[i]) && (out.length>0 || i===from)) out.push({i,v:NaN,raw:toks[i]});
+        else if(_invIsCurrencyTok(toks[i])){ continue; }
         else if(_invIsUnitTok(toks[i]) && out.length>0){ if(!unit) unit=toks[i].replace(/[.,]/g,''); continue; }
         else break;
       }
       return {out,unit};
     };
-    let rEnd=run(toks.length-1,-1), nums=rEnd.out.reverse(), ocrUnit=rEnd.unit, side='end';
-    if(nums.filter(x=>isFinite(x.v)).length===0){ const rSt=run(0,1); nums=rSt.out; ocrUnit=rSt.unit; side='start'; }
-    nums=nums.filter(x=>isFinite(x.v));
+    const rEnd=run(toks.length-1,-1), rSt=run(0,1);
+    const endNums=rEnd.out.slice().reverse().filter(x=>isFinite(x.v));
+    const stNums=rSt.out.filter(x=>isFinite(x.v));
+    const endCombo=_invFindCombo(endNums,'end'), stCombo=_invFindCombo(stNums,'start');
+    let nums, ocrUnit, side;
+    if(stCombo && !endCombo){ nums=stNums; ocrUnit=rSt.unit; side='start'; }
+    else if(endCombo || endNums.length>=stNums.length){ nums=endNums; ocrUnit=rEnd.unit; side='end'; }
+    else { nums=stNums; ocrUnit=rSt.unit; side='start'; }
     if(nums.length===0) return;
     const letters=(line.match(/[A-Za-z\u0600-\u06FF]/g)||[]).length;
     if(letters<3) return;
     if(_invHasSkip(line) && nums.length<=2) return;
-    const combo=_invFindCombo(nums,side);
+    const combo=(side==='start'?stCombo:endCombo);
     if(combo){
       const usedIdx=new Set([combo.q.i,combo.p.i,combo.t.i].concat(combo.d?[combo.d.i]:[]));
       const textOnly=toks.filter((tk,ti)=>!usedIdx.has(ti)&&!_invIsNumTok(tk)&&!_invIsUnitTok(tk)).join(' ');
@@ -17282,6 +17970,7 @@ function scParseInvoiceText(lines){
     }
     let name=nameToks.join(' ').trim();
     name=name.replace(/^[\d٠-٩۰-۹]{1,3}[.)\-:]?\s+(?=\S*[A-Za-z\u0600-\u06FF])/,'').trim();
+    if(c.side==='start') name=name.replace(/\s+[\d٠-٩۰-۹]{1,3}[.)\-:]?$/,'').trim();
     name=name.replace(/[\s\-:;,.]+$/,'').trim();
     if((name.match(/[A-Za-z\u0600-\u06FF]/g)||[]).length<3) return;
     if(!(qty>0)) return;
@@ -17966,7 +18655,38 @@ function savePurchase(){
   }
   if(!isCash && downPay>0 && (_purManualPaid+_purRetCredit)>0 && _purManualPaid+_purRetCredit+downPay>total+0.01){
     const _oldPurDown=supplierPayments.filter(p=>p.purchaseId===editPurchaseId&&p.isDownPaymentAuto).reduce((sm,p)=>sm+(Number(p.amount)||0),0);
-    if(Math.abs(downPay-_oldPurDown)>0.01){ showToast(`❌ على الفاتورة سداد يدوي ${fmt(_purManualPaid)} ج — الدفعة الأولى ${fmt(downPay)} ج هتضاعف السداد فوق إجمالي ${fmt(total)} ج`); return; }
+    if(downPay>_oldPurDown+0.01){ showToast(`❌ على الفاتورة سداد يدوي ${fmt(_purManualPaid)} ج — الدفعة الأولى ${fmt(downPay)} ج هتضاعف السداد فوق إجمالي ${fmt(total)} ج`); return; }
+  }
+  // مرآة المبيعات: سداد المورد اليدوي غير مربوط دائمًا (فورم السداد مفيهوش ربط)، فالحكم على
+  // رصيد المورد الكلي قبل/بعد: تأكيد صريح لو التعديل هيخلّيه دائنًا لنا أو يزوّد دائنًا قائمًا،
+  // وبلا إنذار لو مستحقات تانية تغطي المسدد أو الدائن قائم ومش هيزيد.
+  if(!isCash && editPurchaseId && _oldPur0){
+    const _oldPurAutoAll=supplierPayments.filter(p=>p.purchaseId===editPurchaseId&&(p.isCashAuto||p.isDownPaymentAuto)).reduce((sm,p)=>sm+(Number(p.amount)||0),0);
+    const _oldPurTotal=Number(_oldPur0.total)||0;
+    const _purParties=[];
+    if(supplierId===_oldPur0.supplierId){
+      const _before=supplierBalance(supplierId); // فاتورة المشتريات لسه موجودة وقت الفحص
+      _purParties.push({before:_before, after:_before-_oldPurTotal+total+_oldPurAutoAll-downPay});
+    }else{
+      const _oldBal=supplierBalance(_oldPur0.supplierId);
+      _purParties.push({before:_oldBal, after:_oldBal-_oldPurTotal+_oldPurAutoAll});
+      const _newBal=supplierBalance(supplierId);
+      _purParties.push({before:_newBal, after:_newBal+total-downPay});
+    }
+    const _purWorst=_purParties.filter(p=>p.after<-0.01 && p.after<p.before-0.01).sort((a,b)=>a.after-b.after)[0];
+    if(_purWorst){
+      const _purUnlinkedAll=supplierPayments.filter(p=>p.supplierId===supplierId&&!p.purchaseId&&!p.isCashAuto&&!p.isDownPaymentAuto).reduce((sm,p)=>sm+(Number(p.amount)||0),0);
+      const _paidAll=_purManualPaid+_purRetCredit+downPay+_purUnlinkedAll;
+      const _sig=editPurchaseId+'|'+supplierId+'|'+total+'|'+downPay+'|'+_purManualPaid+'|'+_round2(_purRetCredit)+'|'+_round2(_purUnlinkedAll)+'|'+_round2(_purWorst.after);
+      if(window._purOverpayOk!==_sig){
+        showConfirm(`⚠️ فاتورة المشتريات بعد التعديل إجماليها ${fmt(total)} ج، والمسدد على حساب المورد ${fmt(_paidAll)} ج (دفعة أولى ${fmt(downPay)} + سداد مربوط ${fmt(_purManualPaid)} + سداد عام على الحساب ${fmt(_purUnlinkedAll)}${_purRetCredit>0.01?' + رصيد مرتجع '+fmt(_purRetCredit):''}) — رصيد المورد الكلي هيبقى دائن ${fmt(-_purWorst.after)} ج لنا عنده (كان ${fmt(_purWorst.before)} ج قبل التعديل). متأكد إنك عايز تحفظ كده؟ لو النقدية رجعت من المورد، عدّل السداد/الدفعة الأول.`, function(){
+          window._purOverpayOk=_sig;
+          savePurchase();
+        });
+        return;
+      }
+      window._purOverpayOk=null;
+    }
   }
 
   const purId = editPurchaseId || uid();
@@ -18023,7 +18743,13 @@ function savePurchase(){
     }
   });
   // فاتورة مشتريات كاش: بتسجل سداد فوري تلقائي للمورد بكامل قيمة الفاتورة
-  const _purCashAutoAmt=isCash?Math.max(0,_round2(total-_purManualPaid-_purRetCredit)):0;
+  // مرآة المبيعات: مشتريات كاش أصلًا بتتعدّل وهي كاش — السداد التلقائي بيتحرك بفرق الإجمالي بس،
+  // وخصم رصيد المرتجع/اليدوي صح بس عند التحويل من آجل لكاش
+  const _oldPurCashAuto=oldAutoPays.filter(p=>p.isCashAuto).reduce((sm,p)=>sm+(Number(p.amount)||0),0);
+  const _purWasCash=!!(removedPur&&removedPur.isCash);
+  const _purCashAutoAmt=!isCash?0:(_purWasCash&&(_oldPurCashAuto>0||_purManualPaid+_purRetCredit>=(Number(removedPur.total)||0)-0.01)
+    ?Math.max(0,_round2(_oldPurCashAuto+total-(Number(removedPur.total)||0)))
+    :Math.max(0,_round2(total-_purManualPaid-_purRetCredit)));
   if(isCash && _purCashAutoAmt>0){
     const cashPay=viaApply({id:uid(),..._devField(removedPur),supplierId,purchaseId:pur.id,amount:_purCashAutoAmt,discount:undefined,date,note:'فاتورة مشتريات كاش #'+docNo(pur),isCashAuto:true,createdAt:autoPayCreatedAt},_purVia);
     supplierPayments.push(cashPay);
@@ -18152,7 +18878,9 @@ function resumeHeldPurchase(id){
 
 // حذف فاتورة مشتريات معلقة نهائيًا (لو مش محتاجها خالص)
 function deleteHeldPurchase(id){
+  if(isRestrictedRole()){ showToast('غير مسموح بحذف فاتورة المشتريات المعلقة دي'); return; }
   showConfirm('هتحذف فاتورة المشتريات المعلقة دي نهائيًا؟ مش هينفع ترجعها بعد كده.', function(){
+    if(isRestrictedRole()) return;
     recordDeletion('heldPurchases',id);
     heldPurchases=heldPurchases.filter(h=>h.id!==id);
     save();
@@ -18184,7 +18912,7 @@ function renderHeldPurchasesBlock(){
       </div>
       <div class="list-item-actions">
         <button class="btn-sm green" onclick="resumeHeldPurchase('${h.id}')">▶️ استئناف</button>
-        <button class="btn-sm red" onclick="deleteHeldPurchase('${h.id}')">🗑 حذف نهائي</button>
+        ${!isRestrictedRole()?`<button class="btn-sm red" onclick="deleteHeldPurchase('${h.id}')">🗑 حذف نهائي</button>`:''}
       </div>
     </div>`;
   }).join('');
@@ -18840,7 +19568,7 @@ function savePurRet(){
     const {productId,expKey,exp,total}=_prByBatch[k];
     const oldOut=_oldPRMovs.filter(m=>m.productId===productId&&(m.expiry||'')===exp).reduce((s,m)=>s+(Number(m.qty)||0),0);
     const avail=(stockBatches(productId).find(([e])=>e===expKey)?.[1]||0)+oldOut;
-    if(total>avail+1e-6){
+    if(total>avail+_QTY_EPS){
       const p=stock.find(s=>s.id===productId);
       showToast(`❌ الكمية المتاحة من "${p?.name||'المنتج'}" (${expKey}) هي ${fmtQty(avail)} فقط`);
       return;
@@ -18849,7 +19577,7 @@ function savePurRet(){
   for(const pid of Object.keys(_prByPid)){
     const oldOut=_oldPRMovs.filter(m=>m.productId===pid).reduce((s,m)=>s+(Number(m.qty)||0),0);
     const avail=stockQty(pid)+oldOut;
-    if(_prByPid[pid]>avail+1e-6){
+    if(_prByPid[pid]>avail+_QTY_EPS){
       const p=stock.find(s=>s.id===pid);
       showToast(`❌ الكمية المتاحة من "${p?.name||'المنتج'}" في المخزن ${fmtQty(avail)} فقط`);
       return;
@@ -21033,7 +21761,7 @@ AS_R.R_client_statement=function(c){
   }
   if(!c.ent) return AS_txt('مين العميل؟ اكتب اسمه.');
   var d=getClientStatementData(c.ent.id,c.from,c.to)||{};
-  var bal=clientBalance(c.ent.id);
+  var bal=(typeof d.closingBalance==='number')?d.closingBalance:clientBalance(c.ent.id);
   var sub=c.ent.name+' — حركة الفترة: مبيعات '+AS_F(d.totalInv||0)+' · تحصيل '+AS_F(d.totalPaid||0)+(d.totalRet?' · مرتجع '+AS_F(d.totalRet):'');
   if(c.qid==='B26') sub+=' (افتح كشف الحساب لمشاركته على واتساب)';
   return AS_num(bal, sub,'كشف حساب العميل','clients');
@@ -21459,8 +22187,8 @@ AS_R.R_equity=function(c){
   return AS_num(base+netInc,'رأس المال '+AS_F(base)+' + صافي أرباح حتى التاريخ '+AS_F(netInc),'الميزانية العمومية','reports');
 };
 AS_R.R_cash_bank=function(c){
-  var cash=treasuryData().closing, bank=(bankAccounts||[]).reduce(function(s,a){ return s+bankAccountBalance(a.id); },0), wal=walletEnabled()?walletData().closing:0;
-  return AS_num(cash+bank+wal,'خزنة '+AS_F(cash)+' + بنك '+AS_F(bank)+(wal?' + محفظة '+AS_F(wal):''),'شاشة الخزنة','treasury');
+  var cash=treasuryData().closing, bank=(bankAccounts||[]).reduce(function(s,a){ return s+bankAccountBalance(a.id); },0), wal=walletEnabled()?walletData().closing:0, sub=subCashEnabled()?subCashData().closing:0;
+  return AS_num(cash+bank+wal+sub,'خزنة '+AS_F(cash)+' + بنك '+AS_F(bank)+(wal?' + محفظة '+AS_F(wal):'')+(subCashEnabled()?' + فرعية '+AS_F(sub):''),'شاشة الخزنة','treasury');
 };
 AS_R.R_day_close=function(c){
   var d=c.from||((typeof businessDate==='function')?businessDate():AS_dstr(new Date()));
@@ -21476,7 +22204,9 @@ AS_R.R_diff_1=function(c){
 AS_R.R_diff_2=function(c){
   var d=c.from||((typeof businessDate==='function')?businessDate():AS_dstr(new Date()));
   var t=treasuryData(d), p=dailyProfitSnapshot(d);
-  return AS_tbl(['الرقم','القيمة'],[['إقفال اليوم (حركة الخزنة)',AS_F(t.closing)],['صافي ربح اليوم (التقرير)',AS_F(p.netProfit)],['الفرق',AS_F(t.closing-p.netProfit)]],'إقفال اليوم بيقيس الفلوس اللي اتحركت فعلاً؛ التقرير بيقيس الاستحقاق. الفرق غالبًا من قيد تسوية تكلفة مرتجع المشتريات والخصومات','إقفال اليوم','home');
+  var inSum=AS_sum(t.incoming,function(x){return x.amount;}), outSum=AS_sum(t.outgoing,function(x){return x.amount;});
+  var netMove=inSum-outSum;
+  return AS_tbl(['الرقم','القيمة'],[['رصيد الخزنة أول اليوم',AS_F(t.dayOpening)],['وارد اليوم',AS_F(inSum)],['صادر اليوم',AS_F(outSum)],['صافي حركة اليوم (وارد − صادر)',AS_F(netMove)],['صافي ربح اليوم (التقرير)',AS_F(p.netProfit)],['الفرق (صافي الحركة − الربح)',AS_F(netMove-p.netProfit)],['رصيد الخزنة آخر اليوم',AS_F(t.closing)]],'رصيد آخر اليوم رصيد متراكم من قبل كده، فمبيتقارنش بربح يوم واحد. المقارنة الصح: صافي حركة اليوم نقديًا مقابل ربح اليوم بالاستحقاق — والفرق بينهم طبيعي لأن تكلفة البضاعة اتدفعت قبل كده أو البيع آجل أو فيه مصروفات وتحصيلات قديمة','إقفال اليوم','home');
 };
 AS_R.R_diff_4=function(c){
   var up=c.to||undefined;
@@ -21517,11 +22247,21 @@ AS_R.R_avg_daily_profit=function(c){
   return AS_num(net/days,days+' يوم','تقرير صافي الربح','reports');
 };
 AS_R.R_best_month=function(c){
-  var m={};
-  (invoices||[]).forEach(function(i){ var k=i.date.slice(0,7); m[k]=(m[k]||0)+i.total; });
-  var k=Object.keys(m).sort(function(a,b){return m[b]-m[a];})[0];
-  if(!k) return AS_txt('مفيش مبيعات مسجلة.');
-  return AS_num(m[k],'شهر '+k,'تقرير المبيعات','invoices');
+  var months={};
+  (journalEntries||[]).forEach(function(j){ var k=String(j.date||'').slice(0,7); if(/^\d{4}-\d{2}$/.test(k)) months[k]=1; });
+  (invoices||[]).forEach(function(i){ var k=String(i.date||'').slice(0,7); if(/^\d{4}-\d{2}$/.test(k)) months[k]=1; });
+  var ks=Object.keys(months).sort();
+  if(!ks.length) return AS_txt('مفيش مبيعات مسجلة.');
+  if(!(journalEntries||[]).length) return AS_txt('مفيش قيود ربح مسجلة أقدر أحسب منها أحسن شهر بالربح.');
+  var best=null;
+  ks.forEach(function(k){
+    var y=Number(k.slice(0,4)), mo=Number(k.slice(5,7));
+    var last=AS_dstr(new Date(y,mo,0));
+    var profit=AS_R.R_profit({from:k+'-01',to:last}).v;
+    var sales=AS_sum(AS_in(invoices||[],k+'-01',last),function(i){return i.total;});
+    if(!best||profit>best.profit) best={k:k,profit:profit,sales:sales};
+  });
+  return AS_num(best.profit,'شهر '+best.k+' — ده صافي ربح الشهر (مبيعاته '+AS_F(best.sales)+' ج)','تقرير صافي الربح','reports');
 };
 AS_R.R_breakeven=function(c){
   var ox=AS_pmv('opex',false,c.from,c.to)+AS_pmv('directcost',false,c.from,c.to);
@@ -21943,7 +22683,7 @@ var AS_STEPS={
  G9:['إزاي تعمل فاتورة',['افتح تبويب «الفواتير» واضغط «فاتورة جديدة»','اختار العميل (أو «نقدي» للكاش)','ضيف الأصناف بالكمية والسعر','لو فيه خصم، حدده على السطر أو على إجمالي الفاتورة','اختار كاش أو آجل، واحفظ','لو آجل، سجّل التحصيل بعدها من شاشة التحصيل'],'invoices','شاشة الفواتير'],
  G10:['إزاي تسجل تحصيل',['افتح تبويب «التحصيل»','اضغط «تحصيل جديد»','اختار العميل والمبلغ والتاريخ','لو فيه خصم تحصيل، اكتبه','اختار «اتحصّل من»: الخزنة أو المحفظة أو إنستا باي','احفظ'],'payments','شاشة التحصيل'],
  G11:['إزاي تعمل مرتجع',['افتح تبويب «المرتجعات»','اضغط «مرتجع جديد»','اختار العميل والفاتورة الأصلية','حدد الكميات المرتجعة (البرنامج بيحسب المتاح من كل صنف)','اختار مردود نقدي أو بالرصيد','احفظ'],'returns','شاشة المرتجعات'],
- G12:['إزاي تعمل جرد',['افتح شاشة الأصناف واختار الصنف','اضغط «حركة جديدة» واختار «جرد/تسوية»','اكتب الكمية الفعلية اللي عدّيتها','البرنامج بيسجل الفرق وبيعدّل الرصيد','راجع تقرير قيمة المخزون بعدها'],'stock','شاشة الأصناف'],
+ G12:['إزاي تعمل جرد',['عدّ الصنف وقارن عدّك برصيد البرنامج في شاشة الأصناف','من شاشة الأصناف اضغط «+ حركة مخزن» واختار الصنف','لو الفعلي أقل من الرصيد: اختار «صادر» واكتب كمية الفرق بس (مثال: الرصيد 10 وعدّيت 8 اكتب 2) وسبب الصرف «تسوية جرد / تعديل رصيد»','لو الفعلي أكتر من الرصيد: اختار «وارد» واكتب كمية الفرق بس','متكتبش الكمية الفعلية كلها — خانة الكمية دي كمية الفرق اللي هتتخصم أو تتزود','راجع رصيد الصنف بعد الحفظ واتأكد إنه بقى قد عدّك'],'stock','شاشة الأصناف'],
  G13:['إزاي تظبط حد النفاد',['افتح الصنف من شاشة الأصناف','في بيانات الصنف اكتب «حد النفاد» الخاص بيه','لو سبته فاضي، بيستخدم الحد العام من الإعدادات'],'stock','شاشة الأصناف'],
  G14:['إزاي تضيف مصروف',['افتح تبويب «المصروفات»','اضغط «مصروف جديد»','اختار البند أو اكتبه، واكتب المبلغ والتاريخ','حدد التصنيف (مباشر/غير مباشر) والطبيعة (ثابت/متغير)','اختار مصدر الدفع: الخزنة أو البنك أو المحفظة','احفظ'],'expenses','شاشة المصروفات'],
  G15:['إزاي تعمل نسخة احتياطية',['من الرئيسية اضغط «احفظ النسخة»','اختار «حفظ في الملفات» أو ابعتها لنفسك على واتساب','البرنامج بيحاول يعمل نسخة تلقائيًا كل يوم — بس الأضمن إنك تحفظها بنفسك'],'home','النسخ الاحتياطي'],
@@ -21960,7 +22700,7 @@ var AS_STEPS={
  Z6:['ترتيب الشاشات',['اضغط «المزيد» في شريط التابات','اختار «ترتيب الشاشات»','اسحب الشاشات بالترتيب اللي يناسبك'],'home','شريط التابات'],
  Z7:['البحث الشامل',['من الشريط العلوي اضغط أيقونة البحث','اكتب اسم عميل أو صنف أو رقم فاتورة','هتلاقي النتايج مقسمة: عملاء، أصناف، فواتير'],'home','البحث'],
  Z8:['سكان الباركود',['افتح شاشة الأصناف أو الفاتورة','اضغط أيقونة السكان جنب خانة البحث','لو الكاميرا مش متاحة، اكتب الباركود يدوي'],'stock','شاشة الأصناف'],
- Z9:['جرد بالسكان',['افتح شاشة الأصناف','من «جرد» امسح باركود كل صنف','البرنامج بيحدّث الكمية الفعلية'],'stock','شاشة الأصناف'],
+ Z9:['جرد بالسكان',['مفيش جرد تلقائي بالمسح — السكان بيلاقي الصنف بس ومبيغيّرش رصيده','امسح باركود الصنف من بحث شاشة الأصناف عشان توصله بسرعة وعدّ كميته','قارن عدّك بالرصيد، ولو فيه فرق اعمل «+ حركة مخزن»: صادر أو وارد بكمية الفرق بس (مش الكمية الفعلية كلها)'],'stock','شاشة الأصناف'],
  Z18:['قائمة الأسعار',['افتح تبويب «قائمة الأسعار»','كل الأصناف اللي ليها سعر بيع بتظهر','تقدر تطبعها أو تبعتها PDF'],'pricelist','قائمة الأسعار'],
  Z19:['طباعة فاتورة أو إيصال',['افتح الفاتورة من شاشة الفواتير','اضغط «إيصال حراري» للطابعة الحرارية أو «إرسال PDF»','اختار الطابعة أو واتساب'],'invoices','شاشة الفواتير'],
  Z20:['طباعة تقرير PDF',['افتح التقرير','اضغط «PDF»','اختار حفظ أو مشاركة'],'reports','شاشة التقارير'],
