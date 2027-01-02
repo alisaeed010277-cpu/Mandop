@@ -4494,7 +4494,7 @@ function computeInventoryBook(){
     // عشان تقرير قيمة المخزون يطابق حساب المخزون في الميزانية من غير لمس أي قيد تاريخي.
     if(p.isService && Math.abs(value)<=0.004) return null;
     const cost=productAvgCost(p.id,cache,_ledgerIdx);
-    let gap=qty-bookQty; if(Math.abs(gap)<1e-6) gap=0;
+    let gap=qty-bookQty; if(Math.abs(gap)<=0.01) gap=0; // بقايا تقريب كميات التجزئة (بتتعرض «0») لا تستاهل تحذير
     total+=value;
     return {p,qty,bookQty,cost,value,gap};
   }).filter(Boolean);
@@ -9048,8 +9048,8 @@ function renderHome(){
   // القيمة دلوقتي من computeInventoryBook (نفس رقم دفاتر "المخزون" في الميزانية العمومية) — نفس مصدر تقرير قيمة المخزون بالظبط
   const _invBook=computeInventoryBook();
   const stockValue=_invBook.total;
-  const stockZeroCost=_invBook.rows.some(r=>r.qty>0 && r.cost<=0);
-  const stockHasGap=_invBook.rows.some(r=>r.gap!==0);
+  const stockZeroCost=_invBook.rows.some(r=>!r.p.isService && r.qty>0.01 && r.cost<=0);
+  const stockHasGap=_invBook.rows.some(r=>!r.p.isService && r.gap!==0);
 
   // إجمالي مديونيات العملاء/مستحقات الموردين = مجموع الأرصدة الموجبة بس (نفس تعريف "المديونين" المستخدم أصلاً في تبويب التحصيل/سداد الموردين)،
   // مش الصافي، عشان رصيد دائن لعميل/مورد واحد ميقلّلش من مديونية عميل/مورد تاني
@@ -12881,10 +12881,10 @@ function renderStockValueReport(){
   const _inv=computeInventoryBook();
   const rows=_inv.rows.slice().sort((a,b)=>b.value-a.value);
   const grandTotal=_inv.total;
-  const zeroCostCount=rows.filter(r=>r.qty>0&&r.cost<=0).length;
+  const zeroCostCount=rows.filter(r=>!r.p.isService&&r.qty>0.01&&r.cost<=0).length;
   const gapWarn=r=>{
     if(r.p.isService) return 'ℹ️ خدمة عليها قيد مخزون تاريخي — قيمتها داخلة في الإجمالي لحد ما تتصفّر';
-    if(r.qty>0&&r.cost<=0) return 'ℹ️ محتاج تسجيل سعر تكلفة عشان قيمته تتحسب';
+    if(r.qty>0.01&&r.cost<=0) return 'ℹ️ محتاج تسجيل سعر تكلفة عشان قيمته تتحسب';
     if(r.gap>0) return 'ℹ️ كمية '+fmtQty(r.gap)+' '+esc(r.p.unit||'')+' لسه من غير تكلفة — سجّل تكلفتها أو راجع حركتها عشان تدخل القيمة';
     if(r.gap<0) return 'ℹ️ راجع تاريخ الشراء والبيع: الدفاتر فيها '+fmtQty(-r.gap)+' '+esc(r.p.unit||'')+' زيادة عن الفعلي';
     return '';
@@ -12894,7 +12894,7 @@ function renderStockValueReport(){
       <div class="list-item-head">
         <div style="flex:1">
           <div class="list-item-name">${esc(r.p.name)}${gapWarn(r)?' <span style="color:var(--tx-b9770e,#B9770E);font-size:10.5px">'+gapWarn(r)+'</span>':''}</div>
-          <div class="list-item-sub">الكمية: ${fmtQty(r.qty)} ${r.p.unit} &nbsp;•&nbsp; متوسط التكلفة: ${fmt(r.cost)}</div>
+          <div class="list-item-sub">الكمية: ${fmtQty(r.qty)} ${r.p.unit} &nbsp;•&nbsp; متوسط التكلفة: ${fmt(r.cost)}${gapWarn(r)&&!r.p.isService?` &nbsp;<button class="btn-sm blue" onclick="switchTab('stock');stockSubTab='overview';stockDetailId='${r.p.id}';renderStock()">📋 حركته</button>`:''}</div>
         </div>
         <div class="list-item-bal"><div class="list-item-bal-num" style="color:var(--tx-1a5276,#1A5276);font-size:18px">${fmt(r.value)}</div><div class="list-item-bal-lbl">قيمة</div></div>
       </div>
@@ -12928,7 +12928,7 @@ async function printStockValuePdf(){
   const rows=_inv.rows.slice().sort((a,b)=>b.value-a.value);
   const grandTotal=_inv.total;
   const tableRows=rows.map(r=>`<tr>
-      <td>${esc(r.p.name)}${r.p.isService||(r.qty>0&&r.cost<=0)||r.gap!==0?' ℹ️':''}</td>
+      <td>${esc(r.p.name)}${r.p.isService||(r.qty>0.01&&r.cost<=0)||r.gap!==0?' ℹ️':''}</td>
       <td>${r.p.unit}</td>
       <td>${fmtQty(r.qty)}</td>
       <td>${fmt(r.cost)}</td>
@@ -16955,21 +16955,13 @@ function renderItemProfitabilityHtml(fromVal,toVal){
       if(l.productId) e.cost-=byLine.get(l)||0;
     });
   });
-  // تسوية تكلفة مردود المشتريات (نفس قيد purReturnCogsAdj بالظبط) بصافي بدون ضريبة
+  // تسوية تكلفة مردود المشتريات (قيد purReturnCogsAdj) فرق سعر مرتجع عن متوسط التكلفة:
+  // بتفضل في قائمة الدخل زي ما هي، لكن لا تحمّل ربح صنف بعينه (نفس قاعدة التسوية الهادية)
+  // عشان صنف مردود بس ما يظهرش خسارة بلا مبيعات — بتظهر سطر مطابقة هادي تحت الإجمالي.
+  let _pretAdjTotal=0;
   purchaseReturns.filter(r=>inRange(r.date)).forEach(ret=>{
     const docTotal=(Number(ret.total)||0)-_docVat(ret), avgTotal=byPurReturn.get(ret.id)||0;
-    const diff=avgTotal-docTotal;
-    if(Math.abs(diff)<0.01) return;
-    const plines=(ret.lines||[]).filter(l=>l.productId);
-    if(!plines.length) return;
-    const shares=plines.map(l=>({pid:l.productId, amt:(byLine.get(l)||0)-((Number(l.qty)||0)*(Number(l.price)||0))}));
-    const sum=shares.reduce((s,x)=>s+x.amt,0);
-    if(Math.abs(sum-diff)>0.005){
-      // فرق تقريب بين مجموع السطور وفرق المستند: بيتحمّل على أكبر سطر عشان التوزيع يساوي القيد بالقرش
-      let big=0; shares.forEach((x,i)=>{ if(Math.abs(x.amt)>Math.abs(shares[big].amt)) big=i; });
-      shares[big].amt+=diff-sum;
-    }
-    shares.forEach(x=>{ const e=ensure(x.pid); e.cost+=x.amt; e.pretAdj=(e.pretAdj||0)+x.amt; });
+    _pretAdjTotal+=avgTotal-docTotal;
   });
   byAdjust.forEach(a=>{
     // التسوية غير التالفة (صادر/وارد) بتقفل على حقوق الملكية فلا تتحمّل على تكلفة/ربح الصنف؛ التالف/الهالك وحده على الأرباح
@@ -16979,7 +16971,7 @@ function renderItemProfitabilityHtml(fromVal,toVal){
     e.cost+=amt; e.adjCost=(e.adjCost||0)+amt;
     if(a.reason) e.adjReason=a.reason;
   });
-  let rows=Object.values(map).filter(r=>Math.abs(r.qty)>0.001||Math.abs(r.revenue)>0.001||r.bonusOnly||Math.abs(r.pretAdj||0)>0.005||Math.abs(r.cost)>0.005||Math.abs(r.adjCost||0)>0.005);
+  let rows=Object.values(map).filter(r=>Math.abs(r.qty)>0.001||Math.abs(r.revenue)>0.001||r.bonusOnly||Math.abs(r.cost)>0.005||Math.abs(r.adjCost||0)>0.005);
   if(rows.length===0) return '<div class="empty">لسه مفيش أصناف اتباعت في الفترة دي</div>';
   rows.forEach(r=>{ r.profit=r.revenue-r.cost; r.margin=_calmMarginPct(r.profit,r.revenue); });
   rows.sort((a,b)=> itemProfitSort==='qty' ? (b.qty-a.qty) : (b.profit-a.profit));
@@ -16992,7 +16984,7 @@ function renderItemProfitabilityHtml(fromVal,toVal){
   const totalProfit=totalRevenue-totalCost;
   const sortBtn=(key,label)=>`<button class="btn-sm" style="background:${itemProfitSort===key?'var(--bg-1a5276,#1A5276)':'var(--bg-d5d8dc,#D5D8DC)'};color:${itemProfitSort===key?'#fff':'var(--tx-333,#333)'}" onclick="itemProfitSort='${key}';renderReports()">${label}</button>`;
   const rowsHtml=rows.map(r=>`<tr>
-      <td>${esc(r.name)}${r.bonusQty>0.001?`<div style="font-size:10px;color:var(--tx-aab7b8,#AAB7B8)">+${fmtQty(r.bonusQty)} بونص</div>`:''}${Math.abs(r.qty)<0.001&&Math.abs(r.pretAdj||0)>0.005?`<div style="font-size:10px;color:var(--tx-aab7b8,#AAB7B8)">تسوية تكلفة مردود مشتريات (مفيش مبيعات في الفترة)</div>`:''}${Math.abs(r.adjCost||0)>0.005?`<div style="font-size:10px;color:var(--tx-c0392b,#C0392B)">${esc(r.adjReason==='damage'?'تالف/هالك مخزون':(r.adjReason||'تسوية مخزون'))} بتكلفة ${fmt(Math.abs(r.adjCost))} ج</div>`:''}</td>
+      <td>${esc(r.name)}${r.bonusQty>0.001?`<div style="font-size:10px;color:var(--tx-aab7b8,#AAB7B8)">+${fmtQty(r.bonusQty)} بونص</div>`:''}${Math.abs(r.adjCost||0)>0.005?`<div style="font-size:10px;color:var(--tx-c0392b,#C0392B)">${esc(r.adjReason==='damage'?'تالف/هالك مخزون':(r.adjReason||'تسوية مخزون'))} بتكلفة ${fmt(Math.abs(r.adjCost))} ج</div>`:''}</td>
       <td style="text-align:center;white-space:nowrap">${esc(r.unit)||'—'}</td>
       <td style="text-align:center;white-space:nowrap">${fmtQty(r.qty)}</td>
       <td style="text-align:center">${fmt(r.revenue)}</td>
@@ -17009,9 +17001,12 @@ function renderItemProfitabilityHtml(fromVal,toVal){
     <div class="tbl-wrap"><table>
       <thead><tr><th>الصنف</th><th>الوحدة</th><th>الكمية المباعة</th><th>صافي المبيعات</th><th>التكلفة</th><th>الربح</th><th>الهامش</th></tr></thead>
       <tbody>${rowsHtml}</tbody>
-      <tfoot>${Math.abs(_cogsGap)>=0.01?`<tr style="font-style:italic;color:var(--tx-717d7e,#717D7E)">
+      <tfoot>${Math.abs(_pretAdjTotal)>=0.01?`<tr style="font-style:italic;color:var(--tx-717d7e,#717D7E)">
+        <td colspan="4">تسوية تكلفة مردود مشتريات (فرق سعر مرتجع عن متوسط التكلفة — في قائمة الدخل، مش على ربح صنف)</td>
+        <td style="text-align:center">${fmt(_pretAdjTotal)}</td><td></td><td></td>
+      </tr>`:''}${Math.abs(_cogsGap-_pretAdjTotal)>=0.01?`<tr style="font-style:italic;color:var(--tx-717d7e,#717D7E)">
         <td colspan="4">تسوية أخرى من القيود (فروق مش موزّعة على صنف)</td>
-        <td style="text-align:center">${fmt(_cogsGap)}</td><td></td><td></td>
+        <td style="text-align:center">${fmt(_cogsGap-_pretAdjTotal)}</td><td></td><td></td>
       </tr>`:''}<tr style="font-weight:bold;background:var(--bg-f2f3f4,#F2F3F4)">
         <td>الإجمالي (${rows.length} صنف)</td><td></td><td></td>
         <td style="text-align:center">${fmt(totalRevenue)}</td>
@@ -17020,7 +17015,7 @@ function renderItemProfitabilityHtml(fromVal,toVal){
         <td style="text-align:center;color:${totalProfit>=0?'var(--tx-1e8449,#1E8449)':'var(--tx-c0392b,#C0392B)'}">${_calmMarginTxt(totalProfit,totalRevenue)}</td>
       </tr></tfoot>
     </table></div>
-    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:6px">💡 التكلفة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف (شامل تكلفة أي وحدات بونص اتديت مجانًا مع البيع)، والكمية بالوحدة الأساسية للصنف حتى لو جزء من البيع كان بالتجزئة. المرتجعات في نفس الفترة بتتخصم تلقائيًا من نفس الصنف. ولو رجّعت صنف لمورد بسعر مختلف عن متوسط تكلفته، فرق التكلفة بيتحمّل على الصنف نفسه هنا عشان إجمالي التكلفة يطابق قائمة الدخل بالظبط.</div>`;
+    <div style="font-size:11px;color:var(--tx-aab7b8,#AAB7B8);margin-top:6px">💡 التكلفة بتتحسب بمتوسط تكلفة الشراء المرجح لكل صنف (شامل تكلفة أي وحدات بونص اتديت مجانًا مع البيع)، والكمية بالوحدة الأساسية للصنف حتى لو جزء من البيع كان بالتجزئة. المرتجعات في نفس الفترة بتتخصم تلقائيًا من نفس الصنف. ولو رجّعت صنف لمورد بسعر مختلف عن متوسط تكلفته، فرق التكلفة بيظهر سطر مطابقة هادي تحت الإجمالي (في قائمة الدخل) من غير ما يتحمّل على ربح الصنف، عشان إجمالي التكلفة يطابق قائمة الدخل بالظبط.</div>`;
 }
 
 // تقرير ربحية العملاء: نفس منهجية "ربحية الأصناف" بالظبط بس مجمّعة حسب العميل بدل الصنف —
@@ -21850,22 +21845,8 @@ function AS_itemProfitMap(from,to){
       e.qty+=AS_lineQtyMain(l);
     });
   });
-  // زي تقرير ربحية الأصناف بالظبط: تسوية تكلفة مردود المشتريات والتالف/الهالك
-  // بيتحمّلوا على الصنف، والتسوية غير التالفة (حقوق ملكية) برّه الربح.
-  AS_in(purchaseReturns||[],from,to).forEach(function(ret){
-    var docTotal=(Number(ret.total)||0)-_docVat(ret), avgTotal=cogs.byPurReturn.get(ret.id)||0;
-    var diff=avgTotal-docTotal;
-    if(Math.abs(diff)<0.01) return;
-    var plines=(ret.lines||[]).filter(function(l){return l.productId;});
-    if(!plines.length) return;
-    var shares=plines.map(function(l){return {pid:l.productId,amt:(cogs.byLine.get(l)||0)-((Number(l.qty)||0)*(Number(l.price)||0))};});
-    var sum=shares.reduce(function(s,x){return s+x.amt;},0);
-    if(Math.abs(sum-diff)>0.005){
-      var big=0; shares.forEach(function(x,i){ if(Math.abs(x.amt)>Math.abs(shares[big].amt)) big=i; });
-      shares[big].amt+=diff-sum;
-    }
-    shares.forEach(function(x){ ensure(x.pid).cost+=x.amt; });
-  });
+  // زي تقرير ربحية الأصناف بالظبط: التالف/الهالك وحده بيتحمّل على الصنف؛
+  // تسوية تكلفة مردود المشتريات والتسوية غير التالفة برّه ربح الصنف (المطابقة في التقرير).
   cogs.byAdjust.forEach(function(a){
     if(!a.pid || (from && (!a.date || a.date<from)) || (to && (!a.date || a.date>to)) || !(a.dir==='out' && a.reason==='damage')) return;
     var e=ensure(a.pid), amt=Number(a.amount)||0;
@@ -22382,8 +22363,8 @@ AS_R.R_stock_no_price=function(c){
   return AS_cnt(rows.length, rows.slice(0,5).map(function(r){return r.name;}).join(' · '),'شاشة الأصناف','stock');
 };
 AS_R.R_stock_no_cost=function(c){
-  var rows=(stock||[]).filter(function(p){ return !p.isService && !(Number(p.costPrice)>0); });
-  return AS_cnt(rows.length, rows.slice(0,5).map(function(r){return r.name;}).join(' · '),'شاشة الأصناف','stock');
+  var rows=computeInventoryBook().rows.filter(function(r){ return !r.p.isService && r.qty>0.01 && r.cost<=0; });
+  return AS_cnt(rows.length, rows.slice(0,5).map(function(r){return r.p.name;}).join(' · '),'تقرير قيمة المخزون','stock');
 };
 AS_R.R_stock_default_threshold=function(c){
   var rows=(stock||[]).filter(function(p){return !p.isService && !(Number(p.lowStockThreshold)>0);});
@@ -23167,7 +23148,7 @@ function AS_guides(){
     if(!companyProfile.businessType) g.push({id:'H07',lv:'مهم',t:'نوع النشاط مش متحدد',m:'حدد نوع النشاط من بيانات الشركة — الشاشات بتتظبط على شغلك.',tab:'home'});
     if(!companyProfile.name||!companyProfile.phone) g.push({id:'H08',lv:'تحسين',t:'بيانات الشركة',m:'اسم الشركة أو التليفون ناقص — مش هتظهر على الفواتير.',tab:'home'});
     if(!hasPinSet()) g.push({id:'H09',lv:'مهم',t:'مفيش PIN',m:'أي حد ماسك الموبايل يقدر يشوف كل حاجة — سجّل PIN للمالك.',tab:'home'});
-    var nc=(stock||[]).filter(function(p){ return !p.isService && needIdx().qty(p.id)>0 && !(Number(p.costPrice)>0); });
+    var nc=needBook().rows.filter(function(r){ return !r.p.isService && r.qty>0.01 && r.cost<=0; });
     if(nc.length) g.push({id:'H10',lv:'مهم',t:'أصناف بلا تكلفة',m:'فيه '+nc.length+' صنف ليهم رصيد ومن غير تكلفة — تكلفة البضاعة وربحهم مش دقيق.',tab:'stock'});
     var nb=(stock||[]).filter(function(p){return !p.isService && !String(p.barcode||'').trim();});
     if(nb.length) g.push({id:'H11',lv:'تحسين',t:'أصناف بلا باركود',m:'فيه '+nb.length+' صنف من غير باركود — السكان والكاشير أبطأ.',tab:'stock'});
